@@ -1,0 +1,273 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        isOptionalString(data, 'email', 160) &&
+        isOptionalString(data, 'photoUrl', 1024) &&
+        data.templateId is string && data.templateId in ['AURA', 'KINETIC', 'VELVET', 'SONIX', 'AMBER', 'PEARL', 'SAKURA', 'ACID'] &&
+        data.playerSkinId is string && data.playerSkinId in ['GLASS', 'VINYL', 'CASSETTE', 'CD_ARCHIVE', 'IPOD', 'KARAOKE', 'BEDSIDE', 'POSTER', 'ROYAL_FLUSH'] &&
+        (!('blurIntensity' in data) || (data.blurIntensity is number && data.blurIntensity >= 0 && data.blurIntensity <= 1)) &&
+        (!('cornerRadiusDp' in data) || (data.cornerRadiusDp is int && data.cornerRadiusDp >= 4 && data.cornerRadiusDp <= 32)) &&
+        (!('glowEnabled' in data) || data.glowEnabled is bool) &&
+        (!('lyricScale' in data) || (data.lyricScale is number && data.lyricScale >= 0.8 && data.lyricScale <= 1.6)) &&
+        (!('spotifyConnected' in data) || data.spotifyConnected is bool) &&
+        isOptionalString(data, 'spotifyDisplayName', 100) &&
+        isOptionalString(data, 'lastFmUsername', 100) &&
+        isOptionalString(data, 'discordStatusText', 160) &&
+        (!('dailyStreak' in data) || (data.dailyStreak is int && data.dailyStreak >= 0 && data.dailyStreak <= 100000)) &&
+        isOptionalString(data, 'lastPlayedDate', 20) &&
+        (!('totalMinutesListened' in data) || (data.totalMinutesListened is int && data.totalMinutesListened >= 0 && data.totalMinutesListened <= 100000000));
+    }
+
+    function isValidCloudTrack(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 160 &&
+        isOptionalString(data, 'album', 200) &&
+        isOptionalString(data, 'genre', 80) &&
+        (!('durationMs' in data) || (data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 86400000)) &&
+        data.source is string && data.source in ['AUDIUS', 'LOCAL', 'SPOTIFY'] &&
+        data.streamOrUri is string && data.streamOrUri.size() >= 1 && data.streamOrUri.size() <= 2048 &&
+        isOptionalString(data, 'artworkUrl', 2048) &&
+        (!('favorite' in data) || data.favorite is bool) &&
+        (!('playCount' in data) || (data.playCount is int && data.playCount >= 0 && data.playCount <= 10000000)) &&
+        isOptionalString(data, 'localFolderLabel', 120) &&
+        (!('cloudSyncStatus' in data) || (data.cloudSyncStatus is string && data.cloudSyncStatus in ['SYNCED', 'METADATA_ONLY', 'LINKED'])) &&
+        isOptionalString(data, 'externalId', 160);
+    }
+
+    function isValidCloudPlaylist(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        isOptionalString(data, 'description', 400) &&
+        isOptionalString(data, 'coverUrl', 2048) &&
+        data.source is string && data.source in ['CUSTOM', 'AI_DJ', 'FOLDER', 'SPOTIFY', 'IMPORT'] &&
+        data.trackIds is list && data.trackIds.size() <= 500 &&
+        (data.trackIds.size() == 0 || data.trackIds[0] is string) &&
+        isOptionalString(data, 'moodTag', 60);
+    }
+
+    function isValidAudioPreset(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.bandLevelsMb is list && data.bandLevelsMb.size() >= 1 && data.bandLevelsMb.size() <= 10 &&
+        (data.bandLevelsMb.size() == 0 || data.bandLevelsMb[0] is int) &&
+        (!('bassBoostStrength' in data) || (data.bassBoostStrength is int && data.bassBoostStrength >= 0 && data.bassBoostStrength <= 1000)) &&
+        (!('virtualizerStrength' in data) || (data.virtualizerStrength is int && data.virtualizerStrength >= 0 && data.virtualizerStrength <= 1000)) &&
+        (!('playbackSpeed' in data) || (data.playbackSpeed is number && data.playbackSpeed >= 0.5 && data.playbackSpeed <= 2.0)) &&
+        (!('playbackPitch' in data) || (data.playbackPitch is number && data.playbackPitch >= 0.5 && data.playbackPitch <= 2.0)) &&
+        (!('spatial8dEnabled' in data) || data.spatial8dEnabled is bool) &&
+        (!('crossfadeSec' in data) || (data.crossfadeSec is int && data.crossfadeSec >= 0 && data.crossfadeSec <= 15)) &&
+        (!('vinylCrackleEnabled' in data) || data.vinylCrackleEnabled is bool) &&
+        isOptionalString(data, 'headphoneProfile', 60);
+    }
+
+    function isValidListeningLog(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.trackId is string && data.trackId.size() >= 1 && data.trackId.size() <= 160 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 160 &&
+        isOptionalString(data, 'genre', 80) &&
+        data.durationPlayedMs is int && data.durationPlayedMs >= 0 && data.durationPlayedMs <= 86400000;
+    }
+
+    function isValidLyricsCache(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        isOptionalString(data, 'syncedLrc', 120000) &&
+        isOptionalString(data, 'plainText', 60000) &&
+        isOptionalString(data, 'translationLang', 40) &&
+        isOptionalString(data, 'translatedText', 60000);
+    }
+
+    // User profile & studio settings
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) && isValidId(userId) &&
+        incoming().keys().hasAll(['userId', 'displayName', 'templateId', 'playerSkinId', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'email', 'photoUrl', 'templateId', 'playerSkinId',
+          'blurIntensity', 'cornerRadiusDp', 'glowEnabled', 'lyricScale',
+          'spotifyConnected', 'spotifyDisplayName', 'lastFmUsername', 'discordStatusText',
+          'dailyStreak', 'lastPlayedDate', 'totalMinutesListened', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidTimestamp(incoming().createdAt) &&
+        isValidTimestamp(incoming().updatedAt) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) && isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        isValidTimestamp(incoming().updatedAt) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'photoUrl', 'templateId', 'playerSkinId',
+          'blurIntensity', 'cornerRadiusDp', 'glowEnabled', 'lyricScale',
+          'spotifyConnected', 'spotifyDisplayName', 'lastFmUsername', 'discordStatusText',
+          'dailyStreak', 'lastPlayedDate', 'totalMinutesListened', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Unified tracks subcollection
+      match /tracks/{trackId} {
+        allow get: if isOwner(userId) && isValidId(trackId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(trackId) &&
+          incoming().keys().hasAll(['userId', 'title', 'artist', 'source', 'streamOrUri', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'title', 'artist', 'album', 'genre', 'durationMs',
+            'source', 'streamOrUri', 'artworkUrl', 'favorite', 'playCount',
+            'localFolderLabel', 'cloudSyncStatus', 'externalId', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidTimestamp(incoming().createdAt) &&
+          isValidTimestamp(incoming().updatedAt) &&
+          isValidCloudTrack(incoming(), userId);
+
+        allow update: if isOwner(userId) && isValidId(trackId) &&
+          isValidCloudTrack(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidTimestamp(incoming().updatedAt) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'artist', 'album', 'genre', 'durationMs',
+            'streamOrUri', 'artworkUrl', 'favorite', 'playCount',
+            'localFolderLabel', 'cloudSyncStatus', 'externalId', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(trackId);
+      }
+
+      // Playlists subcollection
+      match /playlists/{playlistId} {
+        allow get: if isOwner(userId) && isValidId(playlistId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(playlistId) &&
+          incoming().keys().hasAll(['userId', 'name', 'source', 'trackIds', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'name', 'description', 'coverUrl', 'source',
+            'trackIds', 'moodTag', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidTimestamp(incoming().createdAt) &&
+          isValidTimestamp(incoming().updatedAt) &&
+          isValidCloudPlaylist(incoming(), userId);
+
+        allow update: if isOwner(userId) && isValidId(playlistId) &&
+          isValidCloudPlaylist(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidTimestamp(incoming().updatedAt) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'coverUrl', 'source', 'trackIds', 'moodTag', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(playlistId);
+      }
+
+      // Audio Lab presets subcollection
+      match /audioPresets/{presetId} {
+        allow get: if isOwner(userId) && isValidId(presetId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(presetId) &&
+          incoming().keys().hasAll(['userId', 'name', 'bandLevelsMb', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'name', 'bandLevelsMb', 'bassBoostStrength', 'virtualizerStrength',
+            'playbackSpeed', 'playbackPitch', 'spatial8dEnabled', 'crossfadeSec',
+            'vinylCrackleEnabled', 'headphoneProfile', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidTimestamp(incoming().createdAt) &&
+          isValidTimestamp(incoming().updatedAt) &&
+          isValidAudioPreset(incoming(), userId);
+
+        allow update: if isOwner(userId) && isValidId(presetId) &&
+          isValidAudioPreset(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          isValidTimestamp(incoming().updatedAt) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'bandLevelsMb', 'bassBoostStrength', 'virtualizerStrength',
+            'playbackSpeed', 'playbackPitch', 'spatial8dEnabled', 'crossfadeSec',
+            'vinylCrackleEnabled', 'headphoneProfile', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(presetId);
+      }
+
+      // Immutable listening log events
+      match /listeningLogs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(logId) &&
+          incoming().keys().hasAll(['userId', 'trackId', 'title', 'artist', 'durationPlayedMs', 'playedAt']) &&
+          incoming().keys().hasOnly(['userId', 'trackId', 'title', 'artist', 'genre', 'durationPlayedMs', 'playedAt']) &&
+          isValidTimestamp(incoming().playedAt) &&
+          isValidListeningLog(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+
+      // Synced lyrics & AI translation cache
+      match /lyricsCache/{trackKey} {
+        allow get: if isOwner(userId) && isValidId(trackKey);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(trackKey) &&
+          incoming().keys().hasAll(['userId', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'syncedLrc', 'plainText', 'translationLang', 'translatedText', 'updatedAt']) &&
+          isValidTimestamp(incoming().updatedAt) &&
+          isValidLyricsCache(incoming(), userId);
+
+        allow update: if isOwner(userId) && isValidId(trackKey) &&
+          isValidLyricsCache(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          isValidTimestamp(incoming().updatedAt) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'syncedLrc', 'plainText', 'translationLang', 'translatedText', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId) && isValidId(trackKey);
+      }
+    }
+  }
+}

@@ -1,0 +1,148 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user studio preferences, active template/skin settings, integrations status, and listening streak.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID owner." },
+        "displayName": { "type": "string", "description": "User display name." },
+        "email": { "type": "string", "description": "Private owner email address." },
+        "photoUrl": { "type": "string", "description": "Optional avatar URL." },
+        "templateId": { "type": "string", "enum": ["AURA", "KINETIC", "VELVET", "SONIX", "AMBER", "PEARL", "SAKURA", "ACID"] },
+        "playerSkinId": { "type": "string", "enum": ["GLASS", "VINYL", "IPOD", "KARAOKE", "BEDSIDE", "POSTER"] },
+        "blurIntensity": { "type": "number", "description": "Ambient blur strength 0.0 to 1.0." },
+        "cornerRadiusDp": { "type": "integer", "description": "Global card roundness 4 to 32." },
+        "glowEnabled": { "type": "boolean", "description": "Enable ambient neon glow." },
+        "lyricScale": { "type": "number", "description": "Synced lyrics scale 0.8 to 1.5." },
+        "spotifyConnected": { "type": "boolean", "description": "Whether Spotify OAuth is linked." },
+        "spotifyDisplayName": { "type": "string", "description": "Optional Spotify profile name." },
+        "lastFmUsername": { "type": "string", "description": "Optional Last.fm username." },
+        "discordStatusText": { "type": "string", "description": "Custom Discord Rich Presence tagline." },
+        "dailyStreak": { "type": "integer", "description": "Consecutive listening days." },
+        "lastPlayedDate": { "type": "string", "description": "ISO date string YYYY-MM-DD." },
+        "totalMinutesListened": { "type": "integer", "description": "Cumulative minutes listened." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "displayName", "templateId", "playerSkinId", "createdAt", "updatedAt"]
+    },
+    "CloudTrack": {
+      "title": "CloudTrack",
+      "description": "Unified track metadata synced across Audius streams, local phone folders, and Spotify imports.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "artist": { "type": "string" },
+        "album": { "type": "string" },
+        "genre": { "type": "string" },
+        "durationMs": { "type": "integer" },
+        "source": { "type": "string", "enum": ["AUDIUS", "LOCAL", "SPOTIFY"] },
+        "streamOrUri": { "type": "string" },
+        "artworkUrl": { "type": "string" },
+        "favorite": { "type": "boolean" },
+        "playCount": { "type": "integer" },
+        "localFolderLabel": { "type": "string" },
+        "cloudSyncStatus": { "type": "string", "enum": ["SYNCED", "METADATA_ONLY", "LINKED"] },
+        "externalId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "artist", "source", "streamOrUri", "createdAt", "updatedAt"]
+    },
+    "CloudPlaylist": {
+      "title": "CloudPlaylist",
+      "description": "User-created, AI-generated, phone-folder, or Spotify-imported playlist.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "coverUrl": { "type": "string" },
+        "source": { "type": "string", "enum": ["CUSTOM", "AI_DJ", "FOLDER", "SPOTIFY", "IMPORT"] },
+        "trackIds": { "type": "array" },
+        "moodTag": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "source", "trackIds", "createdAt", "updatedAt"]
+    },
+    "AudioPreset": {
+      "title": "AudioPreset",
+      "description": "Saved Audio Lab EQ, Bass Boost, Virtualizer, pitch/speed, and spatial DSP preset.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "bandLevelsMb": { "type": "array" },
+        "bassBoostStrength": { "type": "integer" },
+        "virtualizerStrength": { "type": "integer" },
+        "playbackSpeed": { "type": "number" },
+        "playbackPitch": { "type": "number" },
+        "spatial8dEnabled": { "type": "boolean" },
+        "crossfadeSec": { "type": "integer" },
+        "vinylCrackleEnabled": { "type": "boolean" },
+        "headphoneProfile": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "bandLevelsMb", "createdAt", "updatedAt"]
+    },
+    "ListeningLog": {
+      "title": "ListeningLog",
+      "description": "Immutable play log event used for listening stats, streaks, and AI vibe recaps.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "trackId": { "type": "string" },
+        "title": { "type": "string" },
+        "artist": { "type": "string" },
+        "genre": { "type": "string" },
+        "durationPlayedMs": { "type": "integer" },
+        "playedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "trackId", "title", "artist", "durationPlayedMs", "playedAt"]
+    },
+    "LyricsCacheEntry": {
+      "title": "LyricsCacheEntry",
+      "description": "Cached LRCLib synced/plain lyrics and Gemini AI translations for offline instant load.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "syncedLrc": { "type": "string" },
+        "plainText": { "type": "string" },
+        "translationLang": { "type": "string" },
+        "translatedText": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile, visual template customization, and integration preferences."
+    },
+    "/users/{userId}/tracks/{trackId}": {
+      "schema": { "$ref": "#/entities/CloudTrack" },
+      "description": "User-isolated unified cloud track catalog."
+    },
+    "/users/{userId}/playlists/{playlistId}": {
+      "schema": { "$ref": "#/entities/CloudPlaylist" },
+      "description": "User-isolated playlists."
+    },
+    "/users/{userId}/audioPresets/{presetId}": {
+      "schema": { "$ref": "#/entities/AudioPreset" },
+      "description": "User-isolated Audio Lab presets."
+    },
+    "/users/{userId}/listeningLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ListeningLog" },
+      "description": "User-isolated play history events."
+    },
+    "/users/{userId}/lyricsCache/{trackKey}": {
+      "schema": { "$ref": "#/entities/LyricsCacheEntry" },
+      "description": "User-isolated lyrics and AI translation cache."
+    }
+  }
+}

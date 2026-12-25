@@ -1,0 +1,6 @@
+{
+  "name": "Lowkey",
+  "description": "Multi-template Gen-Z music studio with 8 switchable themes, 6 player skins, live synced lyrics, free Audius streaming, free-tier Spotify playlist sync with auto-match playback, phone folder cloud sync, Audio Lab DSP, and AI Mood DJ.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
