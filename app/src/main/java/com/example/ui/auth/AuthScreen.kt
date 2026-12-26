@@ -5,9 +5,11 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,14 +17,17 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudDone
@@ -207,22 +212,24 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
     val palette = LocalAuraVisualConfig.current.palette
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(credentialManager) {
+        val cm = credentialManager ?: return@LaunchedEffect
         attemptAutoSignIn(
             context = context,
-            credentialManager = credentialManager,
+            credentialManager = cm,
             scope = scope,
             onAuthSuccess = onAuthSuccess,
             onUnauthenticated = {}
         )
     }
 
-    val previewHero = if (LocalInspectionMode.current) painterResource(R.drawable.img_hero_studio) else null
     val infinite = rememberInfiniteTransition(label = "auth_hero_vfx")
     val heroScale by infinite.animateFloat(
         initialValue = 1.0f,
@@ -244,11 +251,9 @@ fun AuthScreen(
     )
 
     AuraVfxBackground(isPlaying = true) {
-        AsyncImage(
-            model = R.drawable.img_hero_studio,
+        Image(
+            painter = painterResource(R.drawable.img_hero_studio),
             contentDescription = "Lowkey studio acoustic wave visual",
-            placeholder = previewHero,
-            error = previewHero,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxWidth()
@@ -272,16 +277,22 @@ fun AuthScreen(
                 )
         )
 
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 24.dp, vertical = 18.dp)
-                .widthIn(max = 520.dp)
-                .align(Alignment.Center),
-            verticalArrangement = Arrangement.Bottom,
-            horizontalAlignment = Alignment.CenterHorizontally
+                .windowInsetsPadding(WindowInsets.safeDrawing),
+            contentAlignment = Alignment.BottomCenter
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .heightIn(min = maxHeight)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.Bottom,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
             StaggeredVfxEntry(index = 0) {
                 Surface(
                     shape = CircleShape,
@@ -363,11 +374,16 @@ fun AuthScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = {
+                            val cm = credentialManager
+                            if (cm == null) {
+                                errorMessage = "Google Sign-In is unavailable on this device. Tap Continue as Guest to start listening!"
+                                return@Button
+                            }
                             errorMessage = null
                             isLoading = true
                             onGoogleSignInClicked(
                                 context = context,
-                                credentialManager = credentialManager,
+                                credentialManager = cm,
                                 scope = scope,
                                 onAuthSuccess = {
                                     isLoading = false
@@ -450,6 +466,7 @@ fun AuthScreen(
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(6.dp))
+            }
         }
     }
 }

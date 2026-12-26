@@ -1,10 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -17,22 +17,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,16 +35,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalAuraVisualConfig
@@ -58,65 +53,27 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-private data class StardustParticle(
-    val xFrac: Float,
-    val yOffset: Float,
-    val speed: Float,
-    val radiusDp: Float,
-    val alpha: Float,
-    val colorSlot: Int
-)
-
 /**
- * Live ambient aurora/mesh VFX background with softly drifting radial glow orbs
- * and subtle floating particles. Intensifies smoothly when music is playing.
+ * Clean Mochy-style dark obsidian ambient backdrop.
+ * Subtle vertical vignette and gentle atmospheric depth — zero loud rainbow blobs or clutter.
  */
 @Composable
 fun AuraVfxBackground(
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
+    subtlePlayerWash: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     val cfg = LocalAuraVisualConfig.current
     val palette = cfg.palette
-    val glowStrength = if (cfg.glowEnabled) (0.35f + cfg.blurIntensity * 0.55f).coerceIn(0.25f, 0.9f) else 0.16f
-    val intensityMultiplier by animateFloatAsState(
-        targetValue = if (isPlaying) 1.28f else 0.92f,
-        animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing),
-        label = "bg_play_intensity"
-    )
-
-    val particles = remember {
-        List(18) { i ->
-            StardustParticle(
-                xFrac = ((i * 37 + 11) % 100) / 100f,
-                yOffset = ((i * 53 + 7) % 100) / 100f,
-                speed = 0.55f + (i % 5) * 0.22f,
-                radiusDp = 1.4f + (i % 4) * 0.85f,
-                alpha = 0.14f + (i % 3) * 0.11f,
-                colorSlot = i % 3
-            )
-        }
-    }
-
-    val infinite = rememberInfiniteTransition(label = "aura_vfx_bg")
-    val phase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 16000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "bg_phase"
-    )
-    val drift by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "particle_drift"
+    val washAlpha by animateFloatAsState(
+        targetValue = when {
+            subtlePlayerWash && isPlaying -> if (palette.isDark) 0.22f else 0.14f
+            subtlePlayerWash -> if (palette.isDark) 0.14f else 0.08f
+            else -> if (palette.isDark) 0.08f else 0.05f
+        },
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "bg_wash"
     )
 
     Box(
@@ -126,71 +83,26 @@ fun AuraVfxBackground(
             .drawBehind {
                 val w = size.width
                 val h = size.height
-                val minDim = size.minDimension.coerceAtLeast(1f)
-                val alphaBase = (if (palette.isDark) 0.28f else 0.16f) * glowStrength * intensityMultiplier
-
-                // Orb 1: Primary aurora sweep
-                val o1 = Offset(
-                    x = w * (0.22f + 0.16f * sin(phase)),
-                    y = h * (0.14f + 0.08f * cos(phase * 0.9f))
+                if (w <= 0f || h <= 0f) return@drawBehind
+                val radius = size.maxDimension * 0.72f
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to palette.backgroundAlt.copy(alpha = if (palette.isDark) 0.65f else 0.45f),
+                        0.45f to palette.background,
+                        1f to palette.background
+                    )
                 )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(palette.primary.copy(alpha = alphaBase), Color.Transparent),
-                        center = o1,
-                        radius = minDim * 0.95f
-                    ),
-                    center = o1,
-                    radius = minDim * 0.95f
-                )
-
-                // Orb 2: Secondary kinetic sweep
-                val o2 = Offset(
-                    x = w * (0.82f + 0.12f * cos(phase * 1.1f)),
-                    y = h * (0.42f + 0.14f * sin(phase * 0.8f))
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(palette.secondary.copy(alpha = alphaBase * 0.82f), Color.Transparent),
-                        center = o2,
-                        radius = minDim * 0.82f
-                    ),
-                    center = o2,
-                    radius = minDim * 0.82f
-                )
-
-                // Orb 3: Tertiary velvet/horizon bloom
-                val o3 = Offset(
-                    x = w * (0.48f + 0.22f * sin(phase + 2.1f)),
-                    y = h * (0.84f + 0.09f * cos(phase * 1.2f))
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(palette.tertiary.copy(alpha = alphaBase * 0.72f), Color.Transparent),
-                        center = o3,
-                        radius = minDim * 0.88f
-                    ),
-                    center = o3,
-                    radius = minDim * 0.88f
-                )
-
-                // Subtle floating ambient stardust particles
-                if (cfg.glowEnabled) {
-                    particles.forEach { p ->
-                        val py = ((p.yOffset - drift * p.speed) % 1f + 1f) % 1f
-                        val px = (p.xFrac + sin(phase * p.speed + p.yOffset * 6f) * 0.025f).coerceIn(0f, 1f)
-                        val pColor = when (p.colorSlot) {
-                            0 -> palette.primary
-                            1 -> palette.secondary
-                            else -> palette.tertiary
-                        }
-                        val fade = sin(py * PI.toFloat()).coerceIn(0f, 1f)
-                        drawCircle(
-                            color = pColor.copy(alpha = p.alpha * fade * (if (isPlaying) 1.3f else 0.85f)),
-                            radius = p.radiusDp.dp.toPx(),
-                            center = Offset(px * w, py * h)
-                        )
-                    }
+                if (cfg.glowEnabled && washAlpha > 0.01f) {
+                    val glowTint = if (palette.primary == Color.White) palette.secondary else palette.primary
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(glowTint.copy(alpha = washAlpha), Color.Transparent),
+                            center = Offset(w * 0.5f, h * (if (subtlePlayerWash) 0.26f else 0.0f)),
+                            radius = radius.coerceAtLeast(1f)
+                        ),
+                        center = Offset(w * 0.5f, h * (if (subtlePlayerWash) 0.26f else 0.0f)),
+                        radius = radius.coerceAtLeast(1f)
+                    )
                 }
             },
         content = content
@@ -198,8 +110,118 @@ fun AuraVfxBackground(
 }
 
 /**
- * Interactive hover + 3D perspective tilt + spring press physics + optional specular sheen sweep.
- * Gives every card flagship responsive tactile motion on both touchscreens and mouse/trackpad devices.
+ * Mochy-style full-screen softly blurred album-art atmospheric backdrop for Now Playing.
+ * Gracefully degrades to a soft tinted vignette on Android < 12 where RenderEffect blur is unavailable.
+ */
+@Composable
+fun BlurredArtworkBackdrop(
+    artworkUrl: String,
+    isPlaying: Boolean,
+    blurIntensity: Float = 0.72f,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val palette = LocalAuraVisualConfig.current.palette
+    val dimAlpha by animateFloatAsState(
+        targetValue = if (isPlaying) 0.56f else 0.72f,
+        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+        label = "art_backdrop_dim"
+    )
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val isPreview = androidx.compose.ui.platform.LocalInspectionMode.current
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(palette.background)
+    ) {
+        if (!isPreview && artworkUrl.startsWith("http")) {
+            val req = remember(artworkUrl) {
+                coil.request.ImageRequest.Builder(context)
+                    .data(artworkUrl)
+                    .size(160, 160)
+                    .crossfade(320)
+                    .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
+                    .diskCachePolicy(coil.request.CachePolicy.ENABLED)
+                    .build()
+            }
+            val blurRadius = (16f + blurIntensity * 22f).dp
+            coil.compose.AsyncImage(
+                model = req,
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.24f
+                        scaleY = 1.24f
+                        alpha = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) 0.62f else 0.28f
+                    }
+                    .then(
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                            Modifier.drawWithBlurSafe(blurRadius)
+                        } else {
+                            Modifier
+                        }
+                    )
+            )
+        } else {
+            // Subtle bundled artwork ambient wash when local track / offline / preview
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(com.example.R.drawable.img_default_cover),
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.24f
+                        scaleY = 1.24f
+                        alpha = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) 0.42f else 0.20f
+                    }
+                    .then(
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                            Modifier.drawWithBlurSafe(28.dp)
+                        } else {
+                            Modifier
+                        }
+                    )
+            )
+        }
+
+        // Deep cinematic OLED scrim so white typography & controls always pop cleanly
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Black.copy(alpha = dimAlpha * 0.72f),
+                        0.45f to Color.Black.copy(alpha = dimAlpha),
+                        0.82f to Color.Black.copy(alpha = (dimAlpha + 0.22f).coerceAtMost(0.92f)),
+                        1.0f to Color.Black.copy(alpha = 0.96f)
+                    )
+                )
+        )
+
+        content()
+    }
+}
+
+private fun Modifier.drawWithBlurSafe(radius: Dp): Modifier =
+    this.graphicsLayer {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            val px = radius.toPx().coerceAtLeast(1f)
+            renderEffect = android.graphics.RenderEffect.createBlurEffect(
+                px,
+                px,
+                android.graphics.Shader.TileMode.CLAMP
+            ).asComposeRenderEffect()
+        }
+        clip = false
+    }
+
+/**
+ * Refined Mochy-style frosted dark glass card with crisp hairline border and
+ * buttery spring press physics. Clean, minimal, zero distracting rainbow sweep.
  */
 @Composable
 fun AuraMotionCard(
@@ -208,168 +230,64 @@ fun AuraMotionCard(
     accentBorder: Boolean = false,
     shimmerBorder: Boolean = false,
     sheenSweep: Boolean = false,
-    enableTilt: Boolean = true,
+    enableTilt: Boolean = false,
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     val cfg = LocalAuraVisualConfig.current
     val palette = cfg.palette
-    val shape = RoundedCornerShape(cfg.cornerRadiusDp.dp)
+    val shape = RoundedCornerShape(cfg.cornerRadiusDp.coerceIn(10, 22).dp)
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    var isHovered by remember { mutableStateOf(false) }
-    var tiltX by remember { mutableFloatStateOf(0f) }
-    var tiltY by remember { mutableFloatStateOf(0f) }
 
     val scale by animateFloatAsState(
-        targetValue = when {
-            isPressed -> 0.968f
-            isHovered -> 1.018f
-            else -> 1f
-        },
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (isPressed && onClick != null) 0.978f else 1f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
         label = "card_scale"
     )
-    val rotX by animateFloatAsState(
-        targetValue = if (enableTilt && (isHovered || isPressed)) tiltX else 0f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
-        label = "card_rotx"
-    )
-    val rotY by animateFloatAsState(
-        targetValue = if (enableTilt && (isHovered || isPressed)) tiltY else 0f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
-        label = "card_roty"
-    )
-    val elevation by animateDpAsState(
-        targetValue = when {
-            isHovered && cfg.glowEnabled -> 14.dp
-            accentBorder && cfg.glowEnabled -> 8.dp
-            else -> 2.dp
-        },
-        animationSpec = tween(220),
-        label = "card_elev"
-    )
 
-    val sweepProgress = if (shimmerBorder || sheenSweep || isHovered) {
-        val inf = rememberInfiniteTransition(label = "card_sheen")
-        val v by inf.animateFloat(
-            initialValue = -0.5f,
-            targetValue = 1.5f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 3600, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "sheen_pos"
-        )
-        v
-    } else -1f
-
-    val border = when {
-        shimmerBorder -> BorderStroke(
-            width = 1.5.dp,
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    palette.primary.copy(alpha = 0.9f),
-                    palette.secondary.copy(alpha = 0.85f),
-                    palette.tertiary.copy(alpha = 0.85f),
-                    palette.primary.copy(alpha = 0.9f)
-                ),
-                start = Offset(sweepProgress * 500f, 0f),
-                end = Offset(sweepProgress * 500f + 420f, 360f)
+    val border = remember(palette, accentBorder, shimmerBorder, palette.harshBorders) {
+        when {
+            accentBorder || shimmerBorder -> BorderStroke(
+                width = 1.dp,
+                color = palette.primary.copy(alpha = if (palette.isDark) 0.34f else 0.5f)
             )
-        )
-        accentBorder || isHovered -> BorderStroke(
-            width = if (isHovered) 1.6.dp else 1.4.dp,
-            brush = Brush.linearGradient(
-                listOf(palette.primary.copy(alpha = 0.95f), palette.secondary.copy(alpha = 0.6f))
-            )
-        )
-        palette.harshBorders -> BorderStroke(1.dp, palette.borderColor.copy(alpha = 0.72f))
-        else -> BorderStroke(1.dp, palette.borderColor.copy(alpha = 0.34f))
+            palette.harshBorders -> BorderStroke(1.dp, palette.borderColor.copy(alpha = 0.65f))
+            else -> BorderStroke(0.8.dp, palette.borderColor)
+        }
     }
 
-    val motionMod = modifier
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-            rotationX = rotX
-            rotationY = rotY
-            cameraDistance = 14f * density
-        }
-        .pointerInput(enableTilt) {
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val pos = event.changes.firstOrNull()?.position
-                    when (event.type) {
-                        PointerEventType.Enter -> isHovered = true
-                        PointerEventType.Exit -> {
-                            isHovered = false
-                            tiltX = 0f
-                            tiltY = 0f
-                        }
-                        PointerEventType.Move, PointerEventType.Press -> {
-                            if (pos != null && size.width > 0 && size.height > 0) {
-                                val nx = (pos.x / size.width - 0.5f).coerceIn(-0.5f, 0.5f)
-                                val ny = (pos.y / size.height - 0.5f).coerceIn(-0.5f, 0.5f)
-                                tiltY = nx * 7f
-                                tiltX = -ny * 7f
-                            }
-                        }
-                        PointerEventType.Release -> {
-                            tiltX = 0f
-                            tiltY = 0f
-                        }
-                        else -> Unit
-                    }
-                }
-            }
-        }
-        .drawWithContent {
-            drawContent()
-            if ((sheenSweep || isHovered) && sweepProgress >= -0.4f) {
-                val xStart = size.width * sweepProgress
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color.White.copy(alpha = if (palette.isDark) 0.09f else 0.22f),
-                            Color.Transparent
-                        ),
-                        start = Offset(xStart - size.width * 0.25f, 0f),
-                        end = Offset(xStart + size.width * 0.25f, size.height)
-                    )
-                )
-            }
-        }
+    val layerMod = modifier.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
 
-    val surfaceAlpha = if (palette.isDark) 0.80f else 0.90f
     val clickMod = if (onClick != null) {
-        motionMod
+        layerMod
             .clip(shape)
             .clickable(
                 interactionSource = interactionSource,
-                indication = androidx.compose.material3.ripple(color = palette.primary),
+                indication = androidx.compose.material3.ripple(color = palette.onSurface.copy(alpha = 0.14f)),
                 onClick = onClick
             )
     } else {
-        motionMod
+        layerMod
     }
 
     Surface(
         modifier = clickMod,
         shape = shape,
-        color = containerColor.copy(alpha = surfaceAlpha),
+        color = containerColor.copy(alpha = if (palette.isDark) 0.92f else 0.96f),
         border = border,
-        shadowElevation = elevation,
-        tonalElevation = if (isHovered) 8.dp else 2.dp,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
         content = content
     )
 }
 
 /**
- * Smooth staggered entrance animation for hero cards, rails, and feed sections.
+ * Subtle fast entrance transition for Mochy-style feed sections.
  */
 @Composable
 fun StaggeredVfxEntry(
@@ -379,17 +297,17 @@ fun StaggeredVfxEntry(
 ) {
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        delay((index.coerceAtMost(6) * 42L))
+        delay((index.coerceAtMost(5) * 32L))
         visible = true
     }
     val alpha by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "stagger_alpha"
     )
     val offsetY by animateFloatAsState(
-        targetValue = if (visible) 0f else 22f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (visible) 0f else 14f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
         label = "stagger_y"
     )
     Box(
@@ -403,55 +321,63 @@ fun StaggeredVfxEntry(
 }
 
 /**
- * Multi-bar organic sine-wave audio visualizer used in Hero, Mini Player & Now Playing.
+ * Minimal single-Canvas waveform visualizer (zero per-frame recompositions).
  */
 @Composable
 fun VfxWaveformVisualizer(
     isPlaying: Boolean,
     barCount: Int = 18,
-    height: Dp = 26.dp,
-    barWidth: Dp = 3.dp,
+    height: Dp = 24.dp,
+    barWidth: Dp = 2.5.dp,
     color: Color = LocalAuraVisualConfig.current.palette.primary,
-    secondaryColor: Color = LocalAuraVisualConfig.current.palette.secondary,
+    secondaryColor: Color = LocalAuraVisualConfig.current.palette.mutedText,
     modifier: Modifier = Modifier
 ) {
-    val inf = rememberInfiniteTransition(label = "vfx_wave")
-    val t by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wave_t"
-    )
-    Row(
-        modifier = modifier.height(height),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalAlignment = Alignment.CenterVertically
+    val tAnim = remember { Animatable(0f) }
+    LaunchedEffect(isPlaying) {
+        if (isPlaying) {
+            while (true) {
+                tAnim.snapTo(0f)
+                tAnim.animateTo(
+                    targetValue = (2f * PI).toFloat(),
+                    animationSpec = tween(durationMillis = 1600, easing = LinearEasing)
+                )
+            }
+        }
+    }
+    val totalWidth = (barWidth * barCount) + (3.dp * (barCount - 1).coerceAtLeast(0))
+    Canvas(
+        modifier = modifier
+            .width(totalWidth)
+            .height(height)
     ) {
+        if (barCount <= 0 || size.height <= 0f) return@Canvas
+        val barPx = barWidth.toPx()
+        val gapPx = 3.dp.toPx()
+        val t = tAnim.value
         for (i in 0 until barCount) {
             val wave = if (isPlaying) {
                 val s = sin(t + i * 0.55f) * 0.5f + 0.5f
-                val s2 = cos(t * 1.6f - i * 0.35f) * 0.5f + 0.5f
-                (0.18f + (s * 0.52f + s2 * 0.3f)).coerceIn(0.15f, 1f)
+                val s2 = cos(t * 1.5f - i * 0.35f) * 0.5f + 0.5f
+                (0.20f + (s * 0.52f + s2 * 0.28f)).coerceIn(0.16f, 1f)
             } else {
-                (0.18f + (sin(i * 0.8f) * 0.5f + 0.5f) * 0.25f)
+                0.22f + (sin(i * 0.7f) * 0.5f + 0.5f) * 0.24f
             }
-            val barBrush = Brush.verticalGradient(listOf(secondaryColor, color))
-            Box(
-                modifier = Modifier
-                    .width(barWidth)
-                    .fillMaxHeight(wave)
-                    .clip(CircleShape)
-                    .background(barBrush)
+            val barH = (size.height * wave).coerceAtLeast(barPx)
+            val x = i * (barPx + gapPx)
+            val top = (size.height - barH) / 2f
+            drawRoundRect(
+                color = if (isPlaying) color.copy(alpha = 0.88f) else secondaryColor.copy(alpha = 0.55f),
+                topLeft = Offset(x, top),
+                size = Size(barPx, barH),
+                cornerRadius = CornerRadius(barPx / 2f, barPx / 2f)
             )
         }
     }
 }
 
 /**
- * Animated concentric sonic pulse ring around a play CTA button while audio plays.
+ * Clean minimal subtle ring around the main play CTA button.
  */
 @Composable
 fun SonicPulseAura(
@@ -461,34 +387,28 @@ fun SonicPulseAura(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val inf = rememberInfiniteTransition(label = "sonic_pulse")
-    val pulse by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulse_ring"
-    )
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center
     ) {
         if (isPlaying) {
+            val inf = rememberInfiniteTransition(label = "sonic_pulse")
+            val pulse by inf.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 2000, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "pulse_ring"
+            )
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val baseR = this.size.minDimension * 0.36f
-                val expand = this.size.minDimension * 0.14f
+                val baseR = this.size.minDimension * 0.38f
+                val expand = this.size.minDimension * 0.12f
                 drawCircle(
-                    color = color.copy(alpha = (1f - pulse) * 0.45f),
+                    color = color.copy(alpha = (1f - pulse) * 0.18f),
                     radius = baseR + pulse * expand,
-                    style = Stroke(width = 3.dp.toPx())
-                )
-                val p2 = (pulse + 0.5f) % 1f
-                drawCircle(
-                    color = color.copy(alpha = (1f - p2) * 0.28f),
-                    radius = baseR + p2 * expand,
-                    style = Stroke(width = 2.dp.toPx())
+                    style = Stroke(width = 1.5.dp.toPx())
                 )
             }
         }
@@ -497,7 +417,7 @@ fun SonicPulseAura(
 }
 
 /**
- * Real-time smooth animated EQ frequency curve visualizer for Audio Lab DSP.
+ * Clean minimal monochrome/accent EQ curve visualizer for Audio Lab DSP.
  */
 @Composable
 fun LiveEqCurveCanvas(
@@ -507,17 +427,6 @@ fun LiveEqCurveCanvas(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAuraVisualConfig.current.palette
-    val inf = rememberInfiniteTransition(label = "eq_curve")
-    val shimmer by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "eq_shimmer"
-    )
-
     val norm = List(5) { idx ->
         ((bandLevelsMb.getOrNull(idx) ?: 0L).toFloat() / 1500f).coerceIn(-1f, 1f)
     }
@@ -526,34 +435,33 @@ fun LiveEqCurveCanvas(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
         val midY = h * 0.52f
         val maxAmp = h * 0.34f
 
-        // Subtle horizontal reference grid
         drawLine(
-            color = palette.borderColor.copy(alpha = 0.28f),
+            color = palette.borderColor,
             start = Offset(0f, midY),
             end = Offset(w, midY),
             strokeWidth = 1.dp.toPx()
         )
         drawLine(
-            color = palette.borderColor.copy(alpha = 0.14f),
+            color = palette.borderColor.copy(alpha = 0.5f),
             start = Offset(0f, h * 0.22f),
             end = Offset(w, h * 0.22f),
-            strokeWidth = 1.dp.toPx()
+            strokeWidth = 0.75.dp.toPx()
         )
         drawLine(
-            color = palette.borderColor.copy(alpha = 0.14f),
+            color = palette.borderColor.copy(alpha = 0.5f),
             start = Offset(0f, h * 0.82f),
             end = Offset(w, h * 0.82f),
-            strokeWidth = 1.dp.toPx()
+            strokeWidth = 0.75.dp.toPx()
         )
 
         val pts = norm.mapIndexed { idx, v ->
             val x = (w / 4f) * idx
             val extra = if (idx == 0) bassLift else 0f
-            val breath = if (spatial8dEnabled) sin(shimmer + idx * 0.9f) * 0.08f else sin(shimmer * 0.5f + idx) * 0.02f
-            Offset(x, midY - ((v + extra + breath).coerceIn(-1.15f, 1.15f) * maxAmp))
+            Offset(x, midY - ((v + extra).coerceIn(-1.1f, 1.1f) * maxAmp))
         }
 
         val linePath = Path().apply {
@@ -576,29 +484,20 @@ fun LiveEqCurveCanvas(
             path = fillPath,
             brush = Brush.verticalGradient(
                 colors = listOf(
-                    palette.primary.copy(alpha = 0.42f),
-                    palette.secondary.copy(alpha = 0.14f),
+                    palette.primary.copy(alpha = if (spatial8dEnabled) 0.24f else 0.16f),
                     Color.Transparent
                 )
             )
         )
         drawPath(
             path = linePath,
-            brush = Brush.horizontalGradient(listOf(palette.primary, palette.secondary, palette.tertiary)),
-            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+            color = palette.primary,
+            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
         )
 
-        pts.forEachIndexed { idx, pt ->
-            drawCircle(
-                color = if (idx % 2 == 0) palette.primary else palette.secondary,
-                radius = 5.dp.toPx(),
-                center = pt
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.85f),
-                radius = 2.dp.toPx(),
-                center = pt
-            )
+        pts.forEach { pt ->
+            drawCircle(color = palette.primary, radius = 4.dp.toPx(), center = pt)
+            drawCircle(color = palette.background, radius = 1.6.dp.toPx(), center = pt)
         }
     }
 }

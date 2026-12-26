@@ -4,7 +4,9 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,26 +20,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
-import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,13 +50,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.media.PlaybackUiState
 import com.example.model.CloudPlaylist
 import com.example.model.CloudTrack
-import com.example.ui.components.AuraCard
 import com.example.ui.components.TrackRow
 import com.example.ui.theme.LocalAuraVisualConfig
 
@@ -71,7 +76,8 @@ fun LibraryScreen(
     onPlayTrack: (CloudTrack, List<CloudTrack>) -> Unit,
     onToggleFavorite: (CloudTrack) -> Unit,
     onCreatePlaylist: (String, String) -> Unit,
-    onDeletePlaylist: (String) -> Unit
+    onDeletePlaylist: (String) -> Unit,
+    onAddToPlaylist: ((CloudTrack) -> Unit)? = null
 ) {
     val palette = LocalAuraVisualConfig.current.palette
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -103,116 +109,100 @@ fun LibraryScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(androidx.compose.ui.graphics.Color.Transparent),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .background(Color.Transparent),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(if (isGuest) "Your Library (Local)" else "Cloud Library", style = MaterialTheme.typography.headlineMedium, color = palette.onBackground)
+                Column {
+                    Text(
+                        text = "Library",
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.onBackground
+                    )
+                    Text(
+                        text = if (isGuest) "Local device storage" else "Synced to cloud",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.mutedText
+                    )
+                }
                 IconButton(
                     onClick = { showCreatePlaylist = true },
                     modifier = Modifier.testTag("create_playlist_button")
                 ) {
-                    Icon(Icons.Rounded.Add, "Create playlist", tint = palette.primary)
+                    Icon(Icons.Rounded.Add, "Create playlist", tint = palette.onBackground, modifier = Modifier.size(26.dp))
                 }
             }
         }
 
-        // Phone Music Folder -> Cloud Sync Hub
+        // Clean compact Local Import Strip (Mochy minimal row)
         item {
-            AuraCard(shimmerBorder = true) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.CloudUpload, "Folder sync", tint = palette.secondary, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (isGuest) "Phone Music Folder (Local)" else "Phone Folder → Cloud Account", style = MaterialTheme.typography.titleLarge, color = palette.onSurface)
-                    }
-                    Text(
-                        text = if (isGuest) {
-                            "Connect any phone songs folder or audio files to play locally right away. Sign in with Google anytime to sync your playlists to the cloud."
-                        } else {
-                            "Connect any phone songs folder or audio files. Tracks play locally instantly and their full metadata, tags, and playlists sync to your signed-in Google account via Firestore."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.mutedText
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ImportChip(
+                    icon = Icons.Rounded.CreateNewFolder,
+                    label = if (isScanningFolder) "Scanning…" else "Folder",
+                    enabled = !isScanningFolder,
+                    modifier = Modifier.weight(1f).testTag("connect_folder_button"),
+                    onClick = { folderPicker.launch(null) }
+                )
+                ImportChip(
+                    icon = Icons.Rounded.AudioFile,
+                    label = "Files",
+                    enabled = !isScanningFolder,
+                    modifier = Modifier.weight(1f),
+                    onClick = { filePicker.launch(arrayOf("audio/*")) }
+                )
+                ImportChip(
+                    icon = Icons.Rounded.PhoneAndroid,
+                    label = "Scan",
+                    enabled = !isScanningFolder,
+                    modifier = Modifier.weight(1f),
+                    onClick = { permissionLauncher.launch(audioPermission) }
+                )
+            }
+        }
+
+        // Minimal segment pills
+        item {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    "Songs (${cloudTracks.size})",
+                    "Likes (${favorites.size})",
+                    "Playlists (${playlists.size})"
+                ).forEachIndexed { idx, label ->
+                    val selected = selectedTab == idx
+                    Surface(
+                        shape = CircleShape,
+                        color = if (selected) palette.primary else palette.surfaceVariant.copy(alpha = 0.72f),
+                        border = null,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { selectedTab = idx }
                     ) {
-                        Button(
-                            onClick = { folderPicker.launch(null) },
-                            enabled = !isScanningFolder,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = palette.primary,
-                                contentColor = palette.onPrimary
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("connect_folder_button")
-                        ) {
-                            if (isScanningFolder) {
-                                CircularProgressIndicator(Modifier.size(16.dp), color = palette.onPrimary, strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Rounded.CreateNewFolder, "Folder", modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Folder", maxLines = 1)
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = { filePicker.launch(arrayOf("audio/*")) },
-                            enabled = !isScanningFolder,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                        ) {
-                            Icon(Icons.Rounded.AudioFile, "Pick files", modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Files", maxLines = 1)
-                        }
-                        OutlinedButton(
-                            onClick = { permissionLauncher.launch(audioPermission) },
-                            enabled = !isScanningFolder,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                        ) {
-                            Icon(Icons.Rounded.PhoneAndroid, "Scan device", modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Scan", maxLines = 1)
-                        }
-                    }
-                    Text(
-                        text = "Note: Raw MP3/FLAC binary blob backup requires enabling Firebase Storage in your Firebase Console; catalog & playlist sync is active right now.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.mutedText.copy(alpha = 0.85f)
-                    )
-                }
-            }
-        }
-
-        // Tabs
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("All (${cloudTracks.size})", "Favorites (${favorites.size})", "Playlists (${playlists.size})").forEachIndexed { idx, label ->
-                    FilterChip(
-                        selected = selectedTab == idx,
-                        onClick = { selectedTab = idx },
-                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = palette.primary,
-                            selectedLabelColor = palette.onPrimary
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) palette.onPrimary else palette.onSurface,
+                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 9.dp)
                         )
-                    )
+                    }
                 }
             }
         }
@@ -220,65 +210,102 @@ fun LibraryScreen(
         when (selectedTab) {
             0 -> {
                 if (cloudTracks.isEmpty()) {
-                    item { EmptyLibraryCard("Connect a music folder above or play a track on Discover to build your cloud catalog.") }
+                    item { EmptyLibraryNote("Play a track on Home or import local audio files above.") }
                 } else {
+                    item {
+                        LibraryPlayShuffleRow(
+                            onPlayAll = { onPlayTrack(cloudTracks.first(), cloudTracks) },
+                            onShuffle = {
+                                val shuffled = cloudTracks.shuffled()
+                                onPlayTrack(shuffled.first(), shuffled)
+                            }
+                        )
+                    }
                     items(cloudTracks, key = { it.id.ifBlank { it.streamOrUri } }) { track ->
                         TrackRow(
                             track = track,
                             isCurrent = playback.currentTrack?.streamOrUri == track.streamOrUri,
                             isPlaying = playback.isPlaying,
                             onPlay = { onPlayTrack(track, cloudTracks) },
-                            onToggleFavorite = { onToggleFavorite(track) }
+                            onToggleFavorite = { onToggleFavorite(track) },
+                            onAddToPlaylist = onAddToPlaylist?.let { cb -> { cb(track) } },
+                            modifier = Modifier.padding(horizontal = 8.dp)
                         )
                     }
                 }
             }
             1 -> {
                 if (favorites.isEmpty()) {
-                    item { EmptyLibraryCard("Tap the heart icon on any track to save it to your Cloud Favorites.") }
+                    item { EmptyLibraryNote("Tap the heart on any song to save it here.") }
                 } else {
+                    item {
+                        LibraryPlayShuffleRow(
+                            onPlayAll = { onPlayTrack(favorites.first(), favorites) },
+                            onShuffle = {
+                                val shuffled = favorites.shuffled()
+                                onPlayTrack(shuffled.first(), shuffled)
+                            }
+                        )
+                    }
                     items(favorites, key = { "fav_${it.id}" }) { track ->
                         TrackRow(
                             track = track,
                             isCurrent = playback.currentTrack?.streamOrUri == track.streamOrUri,
                             isPlaying = playback.isPlaying,
                             onPlay = { onPlayTrack(track, favorites) },
-                            onToggleFavorite = { onToggleFavorite(track) }
+                            onToggleFavorite = { onToggleFavorite(track) },
+                            onAddToPlaylist = onAddToPlaylist?.let { cb -> { cb(track) } },
+                            modifier = Modifier.padding(horizontal = 8.dp)
                         )
                     }
                 }
             }
             2 -> {
                 if (playlists.isEmpty()) {
-                    item { EmptyLibraryCard("Create a playlist, import from Spotify, scan a phone folder, or ask the AI Mood DJ.") }
+                    item { EmptyLibraryNote("Tap + to create a playlist or import a music folder.") }
                 } else {
                     items(playlists, key = { it.id }) { pl ->
                         val plTracks = pl.trackIds.mapNotNull { id -> cloudTracks.firstOrNull { it.id == id } }
-                        AuraCard(
-                            onClick = {
-                                plTracks.firstOrNull()?.let { onPlayTrack(it, plTracks) }
-                            }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { plTracks.firstOrNull()?.let { onPlayTrack(it, plTracks) } }
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = palette.surfaceVariant,
+                                modifier = Modifier.size(50.dp)
                             ) {
-                                Icon(Icons.Rounded.LibraryMusic, "Playlist", tint = palette.primary, modifier = Modifier.size(30.dp))
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(pl.name, style = MaterialTheme.typography.titleMedium, color = palette.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        "${pl.source} • ${pl.trackIds.size} tracks${if (pl.moodTag.isNotBlank()) " • ${pl.moodTag}" else ""}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = palette.mutedText,
-                                        maxLines = 1
-                                    )
-                                }
-                                IconButton(onClick = { onDeletePlaylist(pl.id) }) {
-                                    Icon(Icons.Rounded.Delete, "Delete playlist", tint = palette.mutedText)
-                                }
+                                Icon(
+                                    Icons.Rounded.LibraryMusic,
+                                    contentDescription = pl.name,
+                                    tint = palette.onSurface,
+                                    modifier = Modifier.padding(13.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    pl.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "${pl.trackIds.size} songs • ${pl.source.lowercase().replaceFirstChar { it.uppercase() }}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.mutedText,
+                                    maxLines = 1
+                                )
+                            }
+                            IconButton(onClick = { onDeletePlaylist(pl.id) }) {
+                                Icon(Icons.Rounded.Delete, "Delete playlist", tint = palette.mutedText, modifier = Modifier.size(19.dp))
                             }
                         }
                     }
@@ -290,13 +317,14 @@ fun LibraryScreen(
     if (showCreatePlaylist) {
         AlertDialog(
             onDismissRequest = { showCreatePlaylist = false },
-            title = { Text("New Cloud Playlist") },
+            containerColor = palette.surface,
+            title = { Text("New playlist", color = palette.onSurface) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = newPlName,
                         onValueChange = { newPlName = it },
-                        label = { Text("Playlist name") },
+                        label = { Text("Name") },
                         singleLine = true
                     )
                     OutlinedTextField(
@@ -326,18 +354,104 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun EmptyLibraryCard(tip: String) {
+private fun ImportChip(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     val palette = LocalAuraVisualConfig.current.palette
-    AuraCard {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+    Surface(
+        shape = CircleShape,
+        color = palette.surface.copy(alpha = 0.88f),
+        border = BorderStroke(0.6.dp, palette.borderColor),
+        modifier = modifier
+            .height(48.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
         ) {
-            Icon(Icons.Rounded.LibraryMusic, "Empty", tint = palette.primary.copy(alpha = 0.6f), modifier = Modifier.size(36.dp))
-            Spacer(Modifier.height(8.dp))
-            Text(tip, style = MaterialTheme.typography.bodyMedium, color = palette.mutedText)
+            if (label.startsWith("Scan") && !enabled) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = palette.primary)
+            } else {
+                Icon(icon, label, tint = palette.onSurface, modifier = Modifier.size(17.dp))
+            }
+            Spacer(Modifier.width(6.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge, color = palette.onSurface, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun EmptyLibraryNote(tip: String) {
+    val palette = LocalAuraVisualConfig.current.palette
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            Icons.Rounded.LibraryMusic,
+            contentDescription = null,
+            tint = palette.mutedText.copy(alpha = 0.6f),
+            modifier = Modifier.size(34.dp)
+        )
+        Text(tip, style = MaterialTheme.typography.bodyMedium, color = palette.mutedText)
+    }
+}
+
+@Composable
+private fun LibraryPlayShuffleRow(
+    onPlayAll: () -> Unit,
+    onShuffle: () -> Unit
+) {
+    val palette = LocalAuraVisualConfig.current.palette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Button(
+            onClick = onPlayAll,
+            shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = palette.primary,
+                contentColor = palette.onPrimary
+            ),
+            modifier = Modifier.weight(1f).testTag("library_play_all_button")
+        ) {
+            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Play all", fontWeight = FontWeight.SemiBold)
+        }
+        Surface(
+            shape = CircleShape,
+            color = palette.surfaceVariant.copy(alpha = 0.82f),
+            border = null,
+            modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onShuffle)
+                .testTag("library_shuffle_button")
+        ) {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(Icons.Rounded.Shuffle, contentDescription = null, tint = palette.onSurface, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Shuffle", style = MaterialTheme.typography.labelLarge, color = palette.onSurface)
+            }
         }
     }
 }

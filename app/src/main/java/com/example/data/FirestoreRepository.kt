@@ -103,7 +103,7 @@ class FirestoreRepository(private val db: FirebaseFirestore) {
                     "email" to email.trim().take(160),
                     "photoUrl" to photoUrl.trim().take(1024),
                     "templateId" to AuraTemplateId.AURA.name,
-                    "playerSkinId" to PlayerSkinId.GLASS.name,
+                    "playerSkinId" to PlayerSkinId.VINYL.name,
                     "blurIntensity" to 0.72,
                     "cornerRadiusDp" to 22L,
                     "glowEnabled" to true,

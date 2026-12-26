@@ -23,19 +23,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ImportExport
-import androidx.compose.material.icons.rounded.Insights
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -56,18 +53,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.TasteSnapshot
 import com.example.model.AuraTemplateId
 import com.example.model.ListeningLog
 import com.example.model.PlayerSkinId
 import com.example.model.UiState
 import com.example.model.UserProfile
-import androidx.compose.ui.graphics.Color
 import com.example.ui.components.AuraCard
-import com.example.ui.components.AuraMotionCard
 import com.example.ui.theme.AuraPalettes
 import com.example.ui.theme.LocalAuraVisualConfig
 import java.util.Locale
@@ -86,14 +83,20 @@ fun StudioScreen(
     onSelectTemplate: (AuraTemplateId) -> Unit,
     onSelectSkin: (PlayerSkinId) -> Unit,
     onUpdateVisualTweaks: (Float, Int, Boolean, Float) -> Unit,
+    onOpenAudioLab: () -> Unit,
     onConnectSpotify: () -> Unit,
     onSyncSpotify: () -> Unit,
     onDisconnectSpotify: () -> Unit,
     onSaveSocialIntegrations: (String, String) -> Unit,
+    onSyncListenBrainz: (String) -> Unit,
     onImportPlaylistText: (String, String) -> Unit,
     onGenerateWeeklyRecap: () -> Unit,
     onUpgradeFromGuest: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    tasteSnapshot: TasteSnapshot = TasteSnapshot(),
+    onToggleAutoRadio: (Boolean) -> Unit = {},
+    onStartSmartRadio: (String?) -> Unit = {},
+    onResetTaste: () -> Unit = {}
 ) {
     val cfg = LocalAuraVisualConfig.current
     val palette = cfg.palette
@@ -101,7 +104,7 @@ fun StudioScreen(
 
     var radiusSlider by remember(profile.cornerRadiusDp) { mutableFloatStateOf(profile.cornerRadiusDp.toFloat()) }
     var lyricScaleSlider by remember(profile.lyricScale) { mutableFloatStateOf(profile.lyricScale.toFloat()) }
-    var lastFmInput by remember(profile.lastFmUsername) { mutableStateOf(profile.lastFmUsername) }
+    var listenBrainzInput by remember(profile.lastFmUsername) { mutableStateOf(profile.lastFmUsername) }
     var discordInput by remember(profile.discordStatusText) { mutableStateOf(profile.discordStatusText) }
     var importName by remember { mutableStateOf("Imported Mix") }
     var importRaw by remember { mutableStateOf("") }
@@ -118,164 +121,289 @@ fun StudioScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Transparent),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Studio & Integrations", style = MaterialTheme.typography.headlineMedium, color = palette.onBackground)
-                    Text(
-                        if (isGuest) "Guest Mode • Everything saved locally" else profile.email.ifBlank { profile.displayName },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.mutedText
-                    )
-                }
-                OutlinedButton(
-                    onClick = onSignOut,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.testTag("sign_out_button")
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Logout, "Exit", modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isGuest) "Leave" else "Exit")
-                }
-            }
+            Text(
+                text = "Settings",
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Bold,
+                color = palette.onBackground
+            )
         }
 
-        if (isGuest) {
-            item {
-                AuraCard(shimmerBorder = true, sheenSweep = true) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Unlock Cloud Account Sync", style = MaterialTheme.typography.titleLarge, color = palette.onSurface)
+        // Account row (clean Mochy style)
+        item {
+            AuraCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AccountCircle,
+                        contentDescription = "Account",
+                        tint = palette.onSurface,
+                        modifier = Modifier.size(38.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "You're exploring Lowkey in Guest Mode. Sign in with Google anytime to back up your playlists, favorites, Audio Lab presets, and theme setups across devices.",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = if (isGuest) "Local Mode" else profile.displayName.ifBlank { "Lowkey Listener" },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.onSurface
+                        )
+                        Text(
+                            text = if (isGuest) "Optional Google sign-in for cloud sync" else profile.email,
+                            style = MaterialTheme.typography.labelSmall,
                             color = palette.mutedText
                         )
+                    }
+                    if (isGuest) {
                         Button(
                             onClick = onUpgradeFromGuest,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = palette.onPrimary),
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("studio_guest_google_signin_button")
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.primary,
+                                contentColor = palette.onPrimary
+                            ),
+                            modifier = Modifier.testTag("studio_guest_google_signin_button")
                         ) {
-                            Text("Sign in with Google", fontWeight = FontWeight.Bold)
+                            Text("Sign in", style = MaterialTheme.typography.labelLarge)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onSignOut,
+                            shape = CircleShape,
+                            modifier = Modifier.testTag("sign_out_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Logout, "Sign out", modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Out")
                         }
                     }
                 }
             }
         }
 
-        // 8 Design Templates Studio Gallery
+        // Audio Lab & EQ quick row
         item {
-            AuraCard(accentBorder = true) {
+            AuraCard(onClick = onOpenAudioLab, modifier = Modifier.testTag("open_audiolab_row")) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Equalizer, "Audio Lab", tint = palette.primary, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Audio Lab & Equalizer", style = MaterialTheme.typography.titleMedium, color = palette.onSurface)
+                        Text("5-band EQ, AutoEq, bass boost, speed & 8D", style = MaterialTheme.typography.labelSmall, color = palette.mutedText)
+                    }
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Open", tint = palette.mutedText)
+                }
+            }
+        }
+
+        // Minimal Mochy-style Recommendations & Auto-play bubble
+        item {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = palette.surfaceVariant,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Palette, "Templates", tint = palette.primary)
-                        Spacer(Modifier.width(8.dp))
-                        Text("8 Design Templates", style = MaterialTheme.typography.titleLarge, color = palette.onSurface)
-                    }
-                    AuraTemplateId.entries.chunked(2).forEach { pair ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            pair.forEach { tid ->
-                                val p = AuraPalettes.getValue(tid)
-                                val active = cfg.templateId == tid
-                                AuraMotionCard(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("studio_template_${tid.name.lowercase()}"),
-                                    containerColor = p.surface,
-                                    shimmerBorder = active,
-                                    enableTilt = true,
-                                    onClick = { onSelectTemplate(tid) }
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                Box(Modifier.size(12.dp).clip(CircleShape).background(p.primary))
-                                                Box(Modifier.size(12.dp).clip(CircleShape).background(p.secondary))
-                                                Box(Modifier.size(12.dp).clip(CircleShape).background(p.tertiary))
-                                            }
-                                            if (active) {
-                                                Icon(Icons.Rounded.CheckCircle, "Active", tint = p.primary, modifier = Modifier.size(16.dp))
-                                            }
-                                        }
-                                        Spacer(Modifier.height(8.dp))
-                                        Text(tid.displayName, style = MaterialTheme.typography.titleMedium, color = p.onSurface, fontWeight = FontWeight.Bold)
-                                        Text(tid.tagline, style = MaterialTheme.typography.labelSmall, color = p.mutedText, maxLines = 2)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Text("Player Skin Store (9 Mochy-Inspired Layouts)", style = MaterialTheme.typography.titleMedium, color = palette.onSurface)
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        PlayerSkinId.entries.forEach { skin ->
-                            val isSelected = profile.playerSkinId == skin.name
-                            AuraMotionCard(
-                                modifier = Modifier
-                                    .width(152.dp)
-                                    .testTag("studio_skin_${skin.name.lowercase()}"),
-                                containerColor = if (isSelected) palette.surfaceVariant else palette.surface,
-                                shimmerBorder = isSelected,
-                                enableTilt = true,
-                                onClick = { onSelectSkin(skin) }
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = skin.displayName,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isSelected) palette.primary else palette.onSurface,
-                                            maxLines = 1
-                                        )
-                                        if (isSelected) {
-                                            Icon(Icons.Rounded.CheckCircle, "Selected", tint = palette.primary, modifier = Modifier.size(16.dp))
-                                        }
-                                    }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Auto-play similar songs",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.onSurface
+                            )
+                            Text(
+                                text = "Queue adapts automatically as you listen",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.mutedText
+                            )
+                        }
+                        Switch(
+                            checked = tasteSnapshot.autoRadioEnabled,
+                            onCheckedChange = onToggleAutoRadio,
+                            modifier = Modifier.testTag("studio_autoradio_switch")
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onStartSmartRadio(null) },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.primary,
+                                contentColor = palette.onPrimary
+                            ),
+                            modifier = Modifier.weight(1f).height(44.dp).testTag("studio_smart_radio_button")
+                        ) {
+                            Text("Play radio", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onResetTaste,
+                            shape = CircleShape,
+                            modifier = Modifier.height(44.dp).testTag("studio_reset_taste_button")
+                        ) {
+                            Text("Reset", maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Player Skins (9 Mochy layouts)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Player Skins",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.mutedText
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PlayerSkinId.entries.forEach { skin ->
+                        val isSelected = profile.playerSkinId == skin.name
+                        Surface(
+                            modifier = Modifier
+                                .width(142.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectSkin(skin) }
+                                .testTag("studio_skin_${skin.name.lowercase()}"),
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) palette.surfaceVariant else palette.surface,
+                            border = BorderStroke(
+                                if (isSelected) 1.2.dp else 0.7.dp,
+                                if (isSelected) palette.primary else palette.borderColor
+                            )
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(
-                                        text = skin.description,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = palette.mutedText,
-                                        maxLines = 2
+                                        text = skin.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isSelected) palette.primary else palette.onSurface,
+                                        maxLines = 1
                                     )
+                                    if (isSelected) {
+                                        Icon(Icons.Rounded.CheckCircle, "Selected", tint = palette.primary, modifier = Modifier.size(15.dp))
+                                    }
+                                }
+                                Text(
+                                    text = skin.description,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.mutedText,
+                                    maxLines = 2
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Themes (8)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Themes",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.mutedText
+                )
+                AuraTemplateId.entries.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        pair.forEach { tid ->
+                            val p = AuraPalettes.getValue(tid)
+                            val active = cfg.templateId == tid
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSelectTemplate(tid) }
+                                    .testTag("studio_template_${tid.name.lowercase()}"),
+                                shape = RoundedCornerShape(12.dp),
+                                color = p.surface,
+                                border = BorderStroke(
+                                    if (active) 1.4.dp else 0.7.dp,
+                                    if (active) p.primary else palette.borderColor
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .size(16.dp)
+                                                .clip(CircleShape)
+                                                .background(p.primary)
+                                        )
+                                        Text(
+                                            text = if (tid == AuraTemplateId.AURA) "Obsidian" else tid.displayName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = p.onSurface
+                                        )
+                                    }
+                                    if (active) {
+                                        Icon(Icons.Rounded.CheckCircle, "Active", tint = p.primary, modifier = Modifier.size(16.dp))
+                                    }
                                 }
                             }
                         }
                     }
+                    Spacer(Modifier.height(2.dp))
+                }
+            }
+        }
 
-                    Text("Corner Roundness • ${radiusSlider.toInt()}dp", style = MaterialTheme.typography.labelMedium, color = palette.mutedText)
+        // Appearance tweaks
+        item {
+            AuraCard {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Appearance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = palette.onSurface)
+                    Text("Corner roundness • ${radiusSlider.toInt()}dp", style = MaterialTheme.typography.labelSmall, color = palette.mutedText)
                     Slider(
                         value = radiusSlider,
                         onValueChange = { radiusSlider = it },
                         onValueChangeFinished = {
                             onUpdateVisualTweaks(profile.blurIntensity.toFloat(), radiusSlider.toInt(), profile.glowEnabled, lyricScaleSlider)
                         },
-                        valueRange = 6f..32f
+                        valueRange = 8f..24f
                     )
-                    Text(String.format(Locale.US, "Lyrics Scale • %.2fx", lyricScaleSlider), style = MaterialTheme.typography.labelMedium, color = palette.mutedText)
+                    Text(String.format(Locale.US, "Lyrics scale • %.2fx", lyricScaleSlider), style = MaterialTheme.typography.labelSmall, color = palette.mutedText)
                     Slider(
                         value = lyricScaleSlider,
                         onValueChange = { lyricScaleSlider = it },
@@ -289,7 +417,7 @@ fun StudioScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Ambient Neon Glow", style = MaterialTheme.typography.titleMedium, color = palette.onSurface)
+                        Text("Ambient backdrop glow", style = MaterialTheme.typography.bodyLarge, color = palette.onSurface)
                         Switch(
                             checked = profile.glowEnabled,
                             onCheckedChange = {
@@ -301,20 +429,16 @@ fun StudioScreen(
             }
         }
 
-        // Spotify OAuth PKCE Connect
+        // Spotify Connect (Free tier auto-match)
         item {
             AuraCard {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Link, "Spotify", tint = palette.secondary)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Spotify Account Connect", style = MaterialTheme.typography.titleLarge, color = palette.onSurface)
-                    }
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Spotify Connect (Free OK)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = palette.onSurface)
                     Text(
                         text = when {
-                            spotifyConnected -> "Connected as ${profile.spotifyDisplayName.ifBlank { "Spotify User" }}. No Premium needed — playlists sync to Lowkey and auto-match free playable streams!"
-                            spotifyConfigured -> "Works with FREE Spotify accounts (no Premium needed). Sync your playlists & saved tracks into Lowkey with auto-matched free streaming."
-                            else -> "Works with FREE Spotify accounts (no Premium needed). Add SPOTIFY_CLIENT_ID in the AI Studio Secrets panel (redirect URI: auramusic://callback) to sync playlists."
+                            spotifyConnected -> "Connected as ${profile.spotifyDisplayName.ifBlank { "Spotify User" }}. Tracks auto-match free streams on Lowkey."
+                            spotifyConfigured -> "Sync playlists from any free Spotify account — no Premium required."
+                            else -> "Add SPOTIFY_CLIENT_ID in Secrets (redirect: auramusic://callback) to sync Spotify playlists."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = palette.mutedText
@@ -323,26 +447,24 @@ fun StudioScreen(
                         if (!spotifyConnected) {
                             Button(
                                 onClick = onConnectSpotify,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = palette.onPrimary),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("connect_spotify_button")
-                            ) {
-                                Text("Connect Spotify")
-                            }
+                                modifier = Modifier.weight(1f).height(46.dp).testTag("connect_spotify_button")
+                            ) { Text("Connect Spotify") }
                         } else {
                             Button(
                                 onClick = onSyncSpotify,
                                 enabled = !isSyncingSpotify,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f).height(48.dp)
+                                shape = CircleShape,
+                                modifier = Modifier.weight(1f).height(46.dp)
                             ) {
                                 if (isSyncingSpotify) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                else Text("Sync Library")
+                                else Text("Sync")
                             }
                             OutlinedButton(
                                 onClick = onDisconnectSpotify,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.height(48.dp)
+                                shape = CircleShape,
+                                modifier = Modifier.height(46.dp)
                             ) { Text("Unlink") }
                         }
                     }
@@ -350,81 +472,77 @@ fun StudioScreen(
             }
         }
 
-        // Last.fm + Discord RPC
+        // ListenBrainz (Free, No API Key) & Discord RPC
         item {
             AuraCard {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Last.fm & Discord Rich Presence", style = MaterialTheme.typography.titleLarge, color = palette.onSurface)
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("ListenBrainz (Free) & Discord RPC", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = palette.onSurface)
+                    Text(
+                        text = "Public ListenBrainz usernames work free with zero API key.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.mutedText
+                    )
                     OutlinedTextField(
-                        value = lastFmInput,
-                        onValueChange = { lastFmInput = it },
-                        label = { Text("Last.fm username") },
+                        value = listenBrainzInput,
+                        onValueChange = { listenBrainzInput = it },
+                        label = { Text("ListenBrainz username") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = discordInput,
                         onValueChange = { discordInput = it },
-                        label = { Text("Discord RPC status line") },
+                        label = { Text("Discord status") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    val rpcPreview = "Listening to ${currentTrackTitle.ifBlank { "Lowkey Mix" }} — ${currentTrackArtist.ifBlank { "Studio" }} • ${cfg.templateId.displayName} Skin"
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = palette.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(rpcPreview, style = MaterialTheme.typography.labelMedium, color = palette.secondary, modifier = Modifier.padding(10.dp))
-                    }
+                    val rpcPreview = "Listening to ${currentTrackTitle.ifBlank { "Lowkey" }} — ${currentTrackArtist.ifBlank { "Radio" }}"
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = { onSaveSocialIntegrations(lastFmInput, discordInput) },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).height(48.dp)
-                        ) { Text("Save Profile") }
+                            onClick = { onSyncListenBrainz(listenBrainzInput) },
+                            enabled = listenBrainzInput.isNotBlank(),
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f).height(46.dp).testTag("sync_listenbrainz_button")
+                        ) { Text("Import Listens", maxLines = 1) }
+                        OutlinedButton(
+                            onClick = { onSaveSocialIntegrations(listenBrainzInput, discordInput) },
+                            shape = CircleShape,
+                            modifier = Modifier.height(46.dp)
+                        ) { Text("Save") }
                         OutlinedButton(
                             onClick = {
                                 val send = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
                                     putExtra(Intent.EXTRA_TEXT, "$rpcPreview | $discordInput")
                                 }
-                                context.startActivity(Intent.createChooser(send, "Share Now Playing Status"))
+                                context.startActivity(Intent.createChooser(send, "Share Status"))
                             },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.height(48.dp)
-                        ) {
-                            Icon(Icons.Rounded.Share, "Share status", modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Share")
-                        }
+                            shape = CircleShape,
+                            modifier = Modifier.height(46.dp)
+                        ) { Icon(Icons.Rounded.Share, "Share", modifier = Modifier.size(16.dp)) }
                     }
                 }
             }
         }
 
-        // Playlist Importer (M3U / CSV / Text)
+        // Playlist Importer
         item {
             AuraCard {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.ImportExport, "Importer", tint = palette.primary)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Playlist Importer (M3U / CSV / Text)", style = MaterialTheme.typography.titleLarge, color = palette.onSurface)
-                    }
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Import Playlist (M3U / CSV / Text)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = palette.onSurface)
                     OutlinedTextField(
                         value = importName,
                         onValueChange = { importName = it },
-                        label = { Text("Target playlist name") },
+                        label = { Text("Playlist name") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = importRaw,
                         onValueChange = { importRaw = it },
-                        label = { Text("Paste 'Artist - Title' lines, M3U, or CSV") },
-                        minLines = 3,
-                        maxLines = 5,
+                        label = { Text("Paste 'Artist - Title' lines") },
+                        minLines = 2,
+                        maxLines = 4,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Button(
@@ -433,23 +551,19 @@ fun StudioScreen(
                             importRaw = ""
                         },
                         enabled = importRaw.isNotBlank(),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
-                    ) { Text("Match & Import to Cloud") }
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth().height(46.dp)
+                    ) { Text("Import Tracks") }
                 }
             }
         }
 
-        // Stats + Canvas Chart + AI Weekly Vibe Recap
+        // Stats & Wrapped
         item {
-            AuraCard(accentBorder = true) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Insights, "Stats", tint = palette.tertiary)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Listening Stats & AI Wrapped", style = MaterialTheme.typography.titleLarge, color = palette.onSurface)
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AuraCard {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Listening Stats", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = palette.onSurface)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         StatMiniCard("Minutes", "${profile.totalMinutesListened}", Modifier.weight(1f))
                         StatMiniCard("Streak", "${profile.dailyStreak}d", Modifier.weight(1f))
                         StatMiniCard("Plays", "${listeningLogs.size}", Modifier.weight(1f))
@@ -459,52 +573,38 @@ fun StudioScreen(
                         Canvas(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(110.dp)
+                                .height(88.dp)
                         ) {
-                            val barW = (size.width - (topGenres.size - 1) * 18f) / topGenres.size.coerceAtLeast(1)
+                            val barW = (size.width - (topGenres.size - 1) * 14f) / topGenres.size.coerceAtLeast(1)
                             topGenres.forEachIndexed { i, (_, count) ->
-                                val h = (count.toFloat() / maxVal) * (size.height - 16f)
+                                val h = (count.toFloat() / maxVal) * (size.height - 12f)
                                 drawRoundRect(
-                                    color = if (i == 0) palette.primary else palette.secondary.copy(alpha = 0.78f),
-                                    topLeft = Offset(i * (barW + 18f), size.height - h),
-                                    size = Size(barW, h.coerceAtLeast(12f)),
-                                    cornerRadius = CornerRadius(12f, 12f)
+                                    color = if (i == 0) palette.primary else palette.mutedText.copy(alpha = 0.55f),
+                                    topLeft = Offset(i * (barW + 14f), size.height - h),
+                                    size = Size(barW, h.coerceAtLeast(10f)),
+                                    cornerRadius = CornerRadius(10f, 10f)
                                 )
                             }
                         }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            topGenres.forEach { (genre, _) ->
-                                Text(genre.take(7), style = MaterialTheme.typography.labelSmall, color = palette.mutedText)
-                            }
-                        }
                     }
-                    when (weeklyRecapState) {
-                        is UiState.Success -> {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = palette.surfaceVariant,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(weeklyRecapState.data, style = MaterialTheme.typography.bodyMedium, color = palette.onSurface, modifier = Modifier.padding(12.dp))
-                            }
-                        }
-                        is UiState.Error -> {
-                            Text(weeklyRecapState.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                        }
-                        else -> Unit
+                    if (weeklyRecapState is UiState.Success) {
+                        Text(weeklyRecapState.data, style = MaterialTheme.typography.bodyMedium, color = palette.onSurface)
+                    } else if (weeklyRecapState is UiState.Error) {
+                        Text(weeklyRecapState.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                     }
                     Button(
                         onClick = onGenerateWeeklyRecap,
                         enabled = weeklyRecapState !is UiState.Loading,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("generate_recap_button")
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = palette.onPrimary),
+                        modifier = Modifier.fillMaxWidth().height(46.dp).testTag("generate_recap_button")
                     ) {
                         if (weeklyRecapState is UiState.Loading) {
-                            CircularProgressIndicator(Modifier.size(18.dp), color = palette.onPrimary, strokeWidth = 2.dp)
+                            CircularProgressIndicator(Modifier.size(16.dp), color = palette.onPrimary, strokeWidth = 2.dp)
                         } else {
-                            Icon(Icons.Rounded.AutoAwesome, "Wrapped", modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.AutoAwesome, "Wrapped", modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Generate AI Vibe Wrapped")
+                            Text("Generate AI Recap")
                         }
                     }
                 }
@@ -518,14 +618,14 @@ private fun StatMiniCard(label: String, value: String, modifier: Modifier = Modi
     val palette = LocalAuraVisualConfig.current.palette
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(10.dp),
         color = palette.surfaceVariant
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(value, style = MaterialTheme.typography.headlineMedium, color = palette.primary)
+            Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = palette.onSurface)
             Text(label, style = MaterialTheme.typography.labelSmall, color = palette.mutedText)
         }
     }

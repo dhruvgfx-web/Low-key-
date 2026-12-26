@@ -118,9 +118,10 @@ class AiMoodDjService {
         val raw = runWithFallback(primaryJsonModel, fallbackJsonModel) { model ->
             val sb = StringBuilder()
             val fullPrompt = """
-                You are Lowkey AI Mood DJ, a sharp Gen-Z music curator.
+                You are Lowkey AI Mood DJ, a sharp Gen-Z music curator for Indian and global listeners.
+                Understand Hindi, Hinglish, Punjabi, Haryanvi, Bollywood, Desi Hip-Hop, Indie, Lo-Fi, Phonk, and global vibes fluently.
                 User mood request: "$prompt"
-                Return JSON matching the schema with 5 diverse, concrete search queries suitable for discovering indie, electronic, lo-fi, hip-hop, synthwave, or chill tracks on Audius.
+                Return JSON matching the schema with 5 concrete artist/vibe search queries suitable for finding matching tracks (such as Karan Aujla, Sidhu Moose Wala, Dhanda Nyoliwala, Masoom Sharma, Seedhe Maut, Arijit Singh, Anuv Jain, Hindi Lofi, or global equivalents) on Audius.
             """.trimIndent()
             model.generateContentStream(fullPrompt).collect { chunk ->
                 sb.append(chunk.text.orEmpty())
@@ -213,8 +214,46 @@ class AiMoodDjService {
         Result.success(text.trim())
     } catch (e: CancellationException) {
         throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Vibe recap failed", e)
+            Result.failure(e)
+        }
+
+    suspend fun generateTasteRadioQueries(
+        seedTitle: String,
+        seedArtist: String,
+        topArtists: List<String>,
+        topClusters: List<String>
+    ): Result<List<String>> = try {
+        val raw = runWithFallback(primaryJsonModel, fallbackJsonModel) { model ->
+            val sb = StringBuilder()
+            val fullPrompt = """
+                You are Lowkey's adaptive music taste engine for an Indian listener.
+                Now playing: "$seedTitle" by $seedArtist.
+                Listener's top artists: ${topArtists.take(5).joinToString(", ").ifBlank { "Just starting" }}.
+                Listener's top vibes: ${topClusters.take(4).joinToString(", ").ifBlank { "Punjabi, Haryanvi, Desi Hip-Hop" }}.
+                Return JSON matching the schema with 5 searchQueries representing artists and vibes that closely match the user's exact sound (e.g. if they listen to Dhanda Nyoliwala suggest Haryanvi/Masoom Sharma/Khasa Aala Chahar; if Karan Aujla/Sidhu Moose Wala suggest Punjabi trap/Shubh/AP Dhillon/Arjan Dhillon; if Arijit suggest Bollywood romantic/lo-fi).
+            """.trimIndent()
+            model.generateContentStream(fullPrompt).collect { chunk ->
+                sb.append(chunk.text.orEmpty())
+            }
+            sb.toString()
+        }
+        val json = JSONObject(raw)
+        val arr = json.optJSONArray("searchQueries")
+        val queries = buildList {
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val q = arr.optString(i).trim()
+                    if (q.isNotBlank()) add(q)
+                }
+            }
+        }
+        Result.success(queries)
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
-        Log.e(TAG, "Vibe recap failed", e)
+        Log.w(TAG, "Taste radio AI fallback unavailable", e)
         Result.failure(e)
     }
 }

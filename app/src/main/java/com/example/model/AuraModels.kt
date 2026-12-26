@@ -42,7 +42,7 @@ enum class PlayerSkinId(
 
     companion object {
         fun fromRaw(raw: String?): PlayerSkinId =
-            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: GLASS
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: VINYL
     }
 }
 
@@ -82,7 +82,7 @@ data class UserProfile(
     val email: String = "",
     val photoUrl: String = "",
     val templateId: String = AuraTemplateId.AURA.name,
-    val playerSkinId: String = PlayerSkinId.GLASS.name,
+    val playerSkinId: String = PlayerSkinId.VINYL.name,
     val blurIntensity: Double = 0.72,
     val cornerRadiusDp: Long = 22L,
     val glowEnabled: Boolean = true,

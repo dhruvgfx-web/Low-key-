@@ -9,10 +9,13 @@ import com.example.core.unwrapFirestoreMessage
 import com.example.data.AiMoodDjService
 import com.example.data.AudiusApi
 import com.example.data.FirestoreRepository
+import com.example.data.GuestLocalStore
+import com.example.data.IndianTasteEngine
 import com.example.data.IntegrationsHelper
 import com.example.data.LocalFolderScanner
 import com.example.data.LrcLibApi
 import com.example.data.SpotifyAuthManager
+import com.example.data.TasteSnapshot
 import com.example.media.PlaybackController
 import com.example.media.PlaybackUiState
 import com.example.model.AiMoodPlaylistResult
@@ -33,6 +36,9 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,6 +55,7 @@ class AuraViewModel(
 ) : AndroidViewModel(application) {
 
     private val guestPrefs = application.getSharedPreferences("lowkey_guest_prefs", android.content.Context.MODE_PRIVATE)
+    private val guestStore = GuestLocalStore(guestPrefs)
     private val repo = FirestoreRepository(application)
     val audiusApi = AudiusApi()
     private val lrcLibApi = LrcLibApi()
@@ -56,6 +63,26 @@ class AuraViewModel(
     val integrations = IntegrationsHelper()
     private val folderScanner = LocalFolderScanner(application)
     private val aiDjService = AiMoodDjService()
+    private val tasteEngine = IndianTasteEngine().apply {
+        loadFromJson(guestStore.loadTasteJson())
+    }
+
+    private val _tasteSnapshot = MutableStateFlow(tasteEngine.snapshot())
+    val tasteSnapshot: StateFlow<TasteSnapshot> = _tasteSnapshot.asStateFlow()
+
+    private val _moreLikeTracks = MutableStateFlow<UiState<List<CloudTrack>>>(UiState.Idle)
+    val moreLikeTracks: StateFlow<UiState<List<CloudTrack>>> = _moreLikeTracks.asStateFlow()
+
+    private var autoRadioJob: Job? = null
+    private var lastAutoRadioMs: Long = 0L
+
+    private fun persistTasteAndEmit() {
+        _tasteSnapshot.value = tasteEngine.snapshot()
+        val json = tasteEngine.toJsonString()
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            guestStore.saveTasteJson(json)
+        }
+    }
 
     val playbackController = PlaybackController(
         context = application,
@@ -63,6 +90,8 @@ class AuraViewModel(
             fetchLyricsForTrack(track)
         },
         onTrackCompletedLog = { track, playedMs ->
+            tasteEngine.recordCompletion(track, playedMs)
+            persistTasteAndEmit()
             if (isGuest) {
                 val minsAdded = (playedMs / 60_000L).coerceAtLeast(1L)
                 val log = ListeningLog(
@@ -74,12 +103,27 @@ class AuraViewModel(
                     genre = track.genre,
                     durationPlayedMs = playedMs
                 )
-                _listeningLogs.update { (listOf(log) + it).take(60) }
-                _profile.update { it.copy(totalMinutesListened = it.totalMinutesListened + minsAdded) }
+                _listeningLogs.update { list ->
+                    (listOf(log) + list).take(60).also { guestStore.saveLogs(it) }
+                }
+                _profile.update {
+                    val nextMins = it.totalMinutesListened + minsAdded
+                    guestPrefs.edit().putLong("totalMinutesListened", nextMins).apply()
+                    it.copy(totalMinutesListened = nextMins)
+                }
             } else {
                 viewModelScope.launch {
                     repo.recordListeningEvent(track, playedMs)
                 }
+            }
+        },
+        onTrackSkipped = { track, playedMs ->
+            tasteEngine.recordSkip(track, playedMs)
+            persistTasteAndEmit()
+        },
+        onQueueRunningLow = { seedTrack ->
+            if (tasteEngine.snapshot().autoRadioEnabled) {
+                autoAppendSimilarTracks(seedTrack)
             }
         }
     )
@@ -93,11 +137,14 @@ class AuraViewModel(
                 displayName = "Guest Listener",
                 email = "Guest Mode • Local Only",
                 templateId = guestPrefs.getString("templateId", AuraTemplateId.AURA.name) ?: AuraTemplateId.AURA.name,
-                playerSkinId = guestPrefs.getString("playerSkinId", PlayerSkinId.GLASS.name) ?: PlayerSkinId.GLASS.name,
+                playerSkinId = guestPrefs.getString("playerSkinId", PlayerSkinId.VINYL.name) ?: PlayerSkinId.VINYL.name,
                 blurIntensity = guestPrefs.getFloat("blurIntensity", 0.72f).toDouble(),
                 cornerRadiusDp = guestPrefs.getInt("cornerRadiusDp", 22).toLong(),
                 glowEnabled = guestPrefs.getBoolean("glowEnabled", true),
                 lyricScale = guestPrefs.getFloat("lyricScale", 1.0f).toDouble(),
+                lastFmUsername = guestPrefs.getString("lastFmUsername", "") ?: "",
+                discordStatusText = guestPrefs.getString("discordStatusText", "Vibing on Lowkey") ?: "Vibing on Lowkey",
+                totalMinutesListened = guestPrefs.getLong("totalMinutesListened", 0L),
                 dailyStreak = 1L
             )
         } else {
@@ -106,22 +153,30 @@ class AuraViewModel(
     )
     val profile: StateFlow<UserProfile> = _profile.asStateFlow()
 
-    private val _cloudTracks = MutableStateFlow<List<CloudTrack>>(emptyList())
+    private val _cloudTracks = MutableStateFlow<List<CloudTrack>>(
+        if (isGuest) guestStore.loadTracks() else emptyList()
+    )
     val cloudTracks: StateFlow<List<CloudTrack>> = _cloudTracks.asStateFlow()
 
-    private val _playlists = MutableStateFlow<List<CloudPlaylist>>(emptyList())
+    private val _playlists = MutableStateFlow<List<CloudPlaylist>>(
+        if (isGuest) guestStore.loadPlaylists() else emptyList()
+    )
     val playlists: StateFlow<List<CloudPlaylist>> = _playlists.asStateFlow()
 
-    private val _audioPresets = MutableStateFlow<List<AudioPreset>>(emptyList())
+    private val _audioPresets = MutableStateFlow<List<AudioPreset>>(
+        if (isGuest) listOfNotNull(guestStore.loadAudioPreset()) else emptyList()
+    )
     val audioPresets: StateFlow<List<AudioPreset>> = _audioPresets.asStateFlow()
 
-    private val _listeningLogs = MutableStateFlow<List<ListeningLog>>(emptyList())
+    private val _listeningLogs = MutableStateFlow<List<ListeningLog>>(
+        if (isGuest) guestStore.loadLogs() else emptyList()
+    )
     val listeningLogs: StateFlow<List<ListeningLog>> = _listeningLogs.asStateFlow()
 
     private val _trendingState = MutableStateFlow<UiState<List<CloudTrack>>>(UiState.Loading)
     val trendingState: StateFlow<UiState<List<CloudTrack>>> = _trendingState.asStateFlow()
 
-    private val _selectedGenre = MutableStateFlow("All")
+    private val _selectedGenre = MutableStateFlow("For You")
     val selectedGenre: StateFlow<String> = _selectedGenre.asStateFlow()
 
     private val _searchState = MutableStateFlow<UiState<List<CloudTrack>>>(UiState.Idle)
@@ -153,8 +208,11 @@ class AuraViewModel(
     init {
         if (!isGuest && userId.isNotBlank()) {
             bootstrapUserAndObservers()
+        } else if (isGuest) {
+            guestStore.loadAudioPreset()?.let { playbackController.updateAudioPreset(it) }
+            guestStore.loadLastTrack()?.let { playbackController.restoreLastTrack(it) }
         }
-        loadTrending("All")
+        loadTrending("For You")
     }
 
     private fun bootstrapUserAndObservers() {
@@ -219,12 +277,158 @@ class AuraViewModel(
         _selectedGenre.value = genre
         _trendingState.value = UiState.Loading
         viewModelScope.launch {
-            audiusApi.getTrendingTracks(genre = genre, limit = 20)
-                .onSuccess { tracks -> _trendingState.value = UiState.Success(tracks) }
+            if (tasteEngine.isIndianFilter(genre)) {
+                val queries = tasteEngine.buildHomeQueries(genre).take(2)
+                val collected = try {
+                    coroutineScope {
+                        queries.map { q ->
+                            async { audiusApi.searchTracks(q, limit = 12).getOrDefault(emptyList()) }
+                        }.awaitAll().flatten()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                val unique = collected.distinctBy { it.externalId.ifBlank { it.streamOrUri } }
+                if (unique.isNotEmpty()) {
+                    val ranked = tasteEngine.rankTracks(unique).take(20)
+                    _trendingState.value = UiState.Success(ranked)
+                    loadMoreLikeShelf()
+                    return@launch
+                }
+            }
+            audiusApi.getTrendingTracks(genre = if (genre == "For You") "All" else genre, limit = 20)
+                .onSuccess { tracks ->
+                    _trendingState.value = UiState.Success(tasteEngine.rankTracks(tracks))
+                    loadMoreLikeShelf()
+                }
                 .onFailure { e ->
                     _trendingState.value = UiState.Error(e.message ?: "Failed to reach Audius streaming API.")
                 }
         }
+    }
+
+    private fun loadMoreLikeShelf() {
+        val snap = tasteEngine.snapshot()
+        val anchor = snap.topArtistAnchor
+        val related = tasteEngine.findRelatedArtists(anchor, snap.primaryCluster).take(1)
+        val queries = (listOf(anchor) + related).distinct()
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(300L)
+            val found = try {
+                coroutineScope {
+                    queries.map { q ->
+                        async { audiusApi.searchTracks(q, limit = 6).getOrDefault(emptyList()) }
+                    }.awaitAll().flatten()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val unique = found.distinctBy { it.externalId.ifBlank { it.streamOrUri } }
+            if (unique.isNotEmpty()) {
+                _moreLikeTracks.value = UiState.Success(
+                    tasteEngine.rankTracks(unique, seedArtist = anchor).take(12)
+                )
+            }
+        }
+    }
+
+    fun startSmartRadio(seedArtist: String? = null, seedTrack: CloudTrack? = null) {
+        val label = seedArtist?.takeIf { it.isNotBlank() }
+            ?: seedTrack?.artist?.takeIf { it.isNotBlank() }
+            ?: tasteEngine.snapshot().topArtistAnchor
+        emitToast("Starting $label Radio…")
+        viewModelScope.launch {
+            val baseQueries = if (seedArtist != null) {
+                (listOf(seedArtist) + tasteEngine.findRelatedArtists(seedArtist).take(3)).distinct()
+            } else {
+                tasteEngine.buildSimilarQueries(seedTrack)
+            }
+            val aiQueries = if (seedTrack != null) {
+                val snap = tasteEngine.snapshot()
+                aiDjService.generateTasteRadioQueries(
+                    seedTitle = seedTrack.title,
+                    seedArtist = seedTrack.artist,
+                    topArtists = snap.topArtists,
+                    topClusters = snap.topClusters
+                ).getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            val allQueries = (baseQueries + aiQueries).distinct().take(4)
+            val fetched = try {
+                coroutineScope {
+                    allQueries.map { q ->
+                        async { audiusApi.searchTracks(q, limit = 6).getOrDefault(emptyList()) }
+                    }.awaitAll().flatten()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val unique = fetched.distinctBy { it.externalId.ifBlank { it.streamOrUri } }
+            val ranked = tasteEngine.rankTracks(unique, seedArtist = label)
+            val first = ranked.firstOrNull()
+            if (first != null) {
+                playTrack(first, ranked)
+                emitToast("Playing $label Radio (${ranked.size} matched tracks)")
+            } else {
+                emitToast("Couldn't find matching tracks for $label right now", isError = true)
+            }
+        }
+    }
+
+    private fun autoAppendSimilarTracks(seedTrack: CloudTrack) {
+        val now = System.currentTimeMillis()
+        if (now - lastAutoRadioMs < 12_000L || autoRadioJob?.isActive == true) return
+        lastAutoRadioMs = now
+        autoRadioJob = viewModelScope.launch {
+            val snap = tasteEngine.snapshot()
+            val localQueries = tasteEngine.buildSimilarQueries(seedTrack)
+            val aiQueries = aiDjService.generateTasteRadioQueries(
+                seedTitle = seedTrack.title,
+                seedArtist = seedTrack.artist,
+                topArtists = snap.topArtists,
+                topClusters = snap.topClusters
+            ).getOrDefault(emptyList())
+            val queries = (localQueries + aiQueries).distinct().take(3)
+            val fetched = try {
+                coroutineScope {
+                    queries.map { q ->
+                        async { audiusApi.searchTracks(q, limit = 5).getOrDefault(emptyList()) }
+                    }.awaitAll().flatten()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val ranked = tasteEngine.rankTracks(
+                fetched.distinctBy { it.externalId.ifBlank { it.streamOrUri } },
+                seedArtist = seedTrack.artist
+            ).take(8)
+            if (ranked.isNotEmpty()) {
+                playbackController.appendToQueue(ranked)
+            }
+        }
+    }
+
+    fun setAutoRadioEnabled(enabled: Boolean) {
+        tasteEngine.setAutoRadioEnabled(enabled)
+        persistTasteAndEmit()
+        emitToast(if (enabled) "Auto-Radio enabled" else "Auto-Radio paused")
+    }
+
+    fun resetTasteProfile() {
+        tasteEngine.reset()
+        persistTasteAndEmit()
+        _moreLikeTracks.value = UiState.Idle
+        loadTrending(_selectedGenre.value)
+        emitToast("Taste DNA reset — learning fresh from your next plays")
     }
 
     fun searchMusic(query: String) {
@@ -232,10 +436,12 @@ class AuraViewModel(
             _searchState.value = UiState.Idle
             return
         }
+        tasteEngine.recordSearch(query)
+        persistTasteAndEmit()
         _searchState.value = UiState.Loading
         viewModelScope.launch {
             audiusApi.searchTracks(query, limit = 24)
-                .onSuccess { tracks -> _searchState.value = UiState.Success(tracks) }
+                .onSuccess { tracks -> _searchState.value = UiState.Success(tasteEngine.rankTracks(tracks)) }
                 .onFailure { e ->
                     _searchState.value = UiState.Error(e.message ?: "Search failed.")
                 }
@@ -258,6 +464,7 @@ class AuraViewModel(
                         cloudSyncStatus = CloudSyncStatus.SYNCED.name
                     )
                     playbackController.playTrack(playable, queue)
+                    guestStore.saveLastTrack(playable)
                     if (isGuest) upsertGuestTrack(playable) else repo.upsertTrack(playable)
                     emitToast("Playing free matched stream on Lowkey")
                 } else {
@@ -267,8 +474,11 @@ class AuraViewModel(
             }
             return
         }
+        tasteEngine.recordPlay(track)
+        persistTasteAndEmit()
         playbackController.playTrack(track, queue)
-        // Save recently played track reference to cloud catalog (or in-memory in Guest Mode)
+        guestStore.saveLastTrack(track)
+        // Save recently played track reference to cloud catalog (or local GuestStore in Guest Mode)
         if (track.source != TrackSource.LOCAL.name) {
             if (isGuest) {
                 upsertGuestTrack(track.copy(playCount = track.playCount + 1))
@@ -285,34 +495,56 @@ class AuraViewModel(
         val normalized = track.copy(id = key, userId = userId, cloudSyncStatus = CloudSyncStatus.METADATA_ONLY.name)
         _cloudTracks.update { list ->
             val idx = list.indexOfFirst { it.id == key || it.streamOrUri == normalized.streamOrUri }
-            if (idx >= 0) {
+            val updated = if (idx >= 0) {
                 list.toMutableList().also { it[idx] = normalized.copy(favorite = list[idx].favorite || normalized.favorite) }
             } else {
                 listOf(normalized) + list
             }
+            guestStore.saveTracks(updated)
+            updated
         }
         return key
     }
 
+    fun isTrackFavorite(track: CloudTrack): Boolean =
+        _cloudTracks.value.any {
+            it.favorite && (
+                (it.streamOrUri.isNotBlank() && it.streamOrUri == track.streamOrUri) ||
+                    (it.externalId.isNotBlank() && it.externalId == track.externalId)
+                )
+        }
+
     fun toggleFavorite(track: CloudTrack) {
-        val nextFav = !track.favorite
+        val existing = _cloudTracks.value.firstOrNull {
+            (it.streamOrUri.isNotBlank() && it.streamOrUri == track.streamOrUri) ||
+                (it.externalId.isNotBlank() && it.externalId == track.externalId)
+        }
+        val nextFav = !(existing?.favorite ?: track.favorite)
+        tasteEngine.recordLike(track, nextFav)
+        persistTasteAndEmit()
         if (isGuest) {
-            val key = track.id.ifBlank { track.externalId.ifBlank { "guest_${track.streamOrUri.hashCode()}" } }
+            val key = existing?.id?.ifBlank { null }
+                ?: track.id.ifBlank { track.externalId.ifBlank { "guest_${track.streamOrUri.hashCode()}" } }
             _cloudTracks.update { list ->
-                val idx = list.indexOfFirst { it.id == key || it.streamOrUri == track.streamOrUri }
-                if (idx >= 0) {
+                val idx = list.indexOfFirst {
+                    it.id == key || (it.streamOrUri.isNotBlank() && it.streamOrUri == track.streamOrUri)
+                }
+                val updated = if (idx >= 0) {
                     list.toMutableList().also { it[idx] = it[idx].copy(favorite = nextFav) }
                 } else {
                     listOf(track.copy(id = key, userId = userId, favorite = nextFav)) + list
                 }
+                guestStore.saveTracks(updated)
+                updated
             }
-            emitToast(if (nextFav) "Liked locally in Guest Mode" else "Removed from Favorites")
+            emitToast(if (nextFav) "Liked locally" else "Removed from Likes")
             return
         }
+        val target = existing ?: track
         viewModelScope.launch {
-            repo.toggleTrackFavorite(track, nextFav)
+            repo.toggleTrackFavorite(target, nextFav)
                 .onSuccess {
-                    emitToast(if (nextFav) "Added to Cloud Favorites" else "Removed from Favorites")
+                    emitToast(if (nextFav) "Added to Likes" else "Removed from Likes")
                 }
                 .onFailure { e ->
                     emitToast(e.message ?: "Could not update favorite", isError = true)
@@ -382,8 +614,9 @@ class AuraViewModel(
     fun saveAudioPreset(preset: AudioPreset) {
         playbackController.updateAudioPreset(preset)
         if (isGuest) {
+            guestStore.saveAudioPreset(preset)
             _audioPresets.update { listOf(preset) + it.filterNot { p -> p.name == preset.name } }
-            emitToast("Audio Lab preset applied locally")
+            emitToast("Audio Lab preset saved locally")
             return
         }
         viewModelScope.launch {
@@ -403,8 +636,8 @@ class AuraViewModel(
                 source = PlaylistSource.CUSTOM.name,
                 trackIds = initialTrackIds
             )
-            _playlists.update { listOf(pl) + it }
-            emitToast("Created \"$name\" locally")
+            _playlists.update { (listOf(pl) + it).also(guestStore::savePlaylists) }
+            emitToast("Created \"$name\"")
             return
         }
         viewModelScope.launch {
@@ -422,10 +655,13 @@ class AuraViewModel(
     }
 
     fun addTrackToPlaylist(playlist: CloudPlaylist, track: CloudTrack) {
+        tasteEngine.recordPlaylistAdd(track)
+        persistTasteAndEmit()
         if (isGuest) {
             val savedId = upsertGuestTrack(track)
             _playlists.update { list ->
                 list.map { if (it.id == playlist.id) it.copy(trackIds = (it.trackIds + savedId).distinct()) else it }
+                    .also(guestStore::savePlaylists)
             }
             emitToast("Added to ${playlist.name}")
             return
@@ -443,7 +679,7 @@ class AuraViewModel(
 
     fun deletePlaylist(playlistId: String) {
         if (isGuest) {
-            _playlists.update { list -> list.filterNot { it.id == playlistId } }
+            _playlists.update { list -> list.filterNot { it.id == playlistId }.also(guestStore::savePlaylists) }
             emitToast("Playlist deleted")
             return
         }
@@ -517,7 +753,7 @@ class AuraViewModel(
                     trackIds = savedIds,
                     moodTag = "Local Folder"
                 )
-                _playlists.update { listOf(pl) + it }
+                _playlists.update { (listOf(pl) + it).also(guestStore::savePlaylists) }
                 emitToast("Added ${savedIds.size} tracks from $folderLabel locally")
             }
             return
@@ -622,7 +858,7 @@ class AuraViewModel(
                                 moodTag = moodResult.moodTag,
                                 coverUrl = unique.firstOrNull()?.artworkUrl.orEmpty()
                             )
-                            _playlists.update { listOf(pl) + it }
+                            _playlists.update { (listOf(pl) + it).also(guestStore::savePlaylists) }
                         }
                     } else {
                         unique.forEach { t ->
@@ -712,7 +948,7 @@ class AuraViewModel(
                             trackIds = ids,
                             moodTag = "Spotify Sync"
                         )
-                        _playlists.update { listOf(localPl) + it }
+                        _playlists.update { (listOf(localPl) + it).also(guestStore::savePlaylists) }
                     }
                 } else {
                     imported.savedTracks.forEach { repo.upsertTrack(it) }
@@ -750,11 +986,17 @@ class AuraViewModel(
     }
 
     fun updateSocialIntegrations(lastFmUser: String, discordStatus: String) {
+        val cleanUser = lastFmUser.trim().take(100)
+        val cleanDiscord = discordStatus.trim().take(160)
         if (isGuest) {
+            guestPrefs.edit()
+                .putString("lastFmUsername", cleanUser)
+                .putString("discordStatusText", cleanDiscord)
+                .apply()
             _profile.update {
                 it.copy(
-                    lastFmUsername = lastFmUser.trim().take(100),
-                    discordStatusText = discordStatus.trim().take(160)
+                    lastFmUsername = cleanUser,
+                    discordStatusText = cleanDiscord
                 )
             }
             emitToast("Integration settings saved locally")
@@ -768,6 +1010,29 @@ class AuraViewModel(
                 )
             ).onSuccess { emitToast("Integration settings saved to cloud") }
                 .onFailure { e -> emitToast(e.message ?: "Save failed", isError = true) }
+        }
+    }
+
+    fun importFromListenBrainz(username: String) {
+        val clean = username.trim()
+        if (clean.isBlank()) {
+            emitToast("Enter a public ListenBrainz username first", isError = true)
+            return
+        }
+        emitToast("Fetching free listens from ListenBrainz…")
+        viewModelScope.launch {
+            integrations.fetchListenBrainzRecentListens(clean, count = 15)
+                .onSuccess { list ->
+                    if (list.isEmpty()) {
+                        emitToast("No public listens found for \"$clean\" yet", isError = true)
+                        return@onSuccess
+                    }
+                    val rawText = list.joinToString("\n") { "${it.artist} - ${it.title}" }
+                    importPlaylistFromText("ListenBrainz • $clean", rawText)
+                }
+                .onFailure { e ->
+                    emitToast(e.message ?: "ListenBrainz fetch failed", isError = true)
+                }
         }
     }
 
@@ -805,7 +1070,7 @@ class AuraViewModel(
                     trackIds = savedIds,
                     moodTag = "Imported"
                 )
-                _playlists.update { listOf(pl) + it }
+                _playlists.update { (listOf(pl) + it).also(guestStore::savePlaylists) }
                 emitToast("Imported ${savedIds.size} tracks into \"$safeName\"")
             } else {
                 repo.createPlaylist(

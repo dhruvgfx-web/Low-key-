@@ -24,11 +24,42 @@ class IntegrationsHelper(
             false
         }
 
+    suspend fun fetchListenBrainzRecentListens(username: String, count: Int = 15): Result<List<ImportedLineTrack>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val cleanUser = username.trim()
+                if (cleanUser.isBlank()) throw IllegalStateException("Enter a ListenBrainz username first.")
+                val encodedUser = URLEncoder.encode(cleanUser, "UTF-8")
+                val safeCount = count.coerceIn(1, 50)
+                val url = "https://api.listenbrainz.org/1/user/$encodedUser/listens?count=$safeCount"
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/json")
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("ListenBrainz HTTP ${resp.code} — check username exists & is public.")
+                    }
+                    val root = JSONObject(resp.body?.string().orEmpty())
+                    val listens = root.optJSONObject("payload")?.optJSONArray("listens")
+                        ?: return@use emptyList()
+                    buildList {
+                        for (i in 0 until listens.length()) {
+                            val meta = listens.optJSONObject(i)?.optJSONObject("track_metadata") ?: continue
+                            val name = meta.optString("track_name").trim()
+                            val artist = meta.optString("artist_name").trim()
+                            if (name.isNotBlank()) add(ImportedLineTrack(name, artist.ifBlank { "Unknown" }))
+                        }
+                    }.distinctBy { "${it.title.lowercase()}|${it.artist.lowercase()}" }
+                }
+            }
+        }
+
     suspend fun fetchLastFmTopTrackHint(username: String): Result<List<ImportedLineTrack>> =
         withContext(Dispatchers.IO) {
             runCatching {
                 if (!hasLastFmKey) {
-                    throw IllegalStateException("Add LASTFM_API_KEY in AI Studio Secrets panel to sync Last.fm tracks.")
+                    throw IllegalStateException("Last.fm requires a paid Pro account for new API keys. Use free ListenBrainz instead!")
                 }
                 val encodedUser = URLEncoder.encode(username.trim(), "UTF-8")
                 val url = "https://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks&user=$encodedUser&api_key=${BuildConfig.LASTFM_API_KEY}&format=json&limit=15"

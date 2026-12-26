@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Equalizer
@@ -27,6 +28,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -56,7 +58,8 @@ fun AudioLabScreen(
     audioSessionId: Int,
     onApplyPresetLive: (AudioPreset) -> Unit,
     onSavePresetCloud: (AudioPreset) -> Unit,
-    onSetSleepTimer: (Int) -> Unit
+    onSetSleepTimer: (Int) -> Unit,
+    onBack: () -> Unit = {}
 ) {
     val palette = LocalAuraVisualConfig.current.palette
     var draft by remember(currentPreset) { mutableStateOf(currentPreset) }
@@ -66,20 +69,26 @@ fun AudioLabScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Transparent),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("Audio Lab DSP", style = MaterialTheme.typography.headlineMedium, color = palette.onBackground)
+                IconButton(onClick = onBack, modifier = Modifier.testTag("audiolab_back_button")) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = palette.onBackground
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Audio Lab & EQ", style = MaterialTheme.typography.headlineMedium, color = palette.onBackground)
                     Text(
-                        text = if (audioSessionId > 0) "Hardware AudioFX linked • Session #$audioSessionId" else "Play any track to bind live AudioFX engine",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = if (audioSessionId > 0) "AudioFX active • Session #$audioSessionId" else "Play a song to engage live EQ",
+                        style = MaterialTheme.typography.labelSmall,
                         color = palette.mutedText
                     )
                 }
@@ -218,6 +227,21 @@ fun AudioLabScreen(
                             onApplyPresetLive(updated)
                         },
                         valueRange = 0f..1000f
+                    )
+                    Text(
+                        text = "Crossmix Fade • ${if (draft.crossfadeSec <= 0L) "Off" else "${draft.crossfadeSec}s"}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.onSurface
+                    )
+                    Slider(
+                        value = draft.crossfadeSec.toFloat(),
+                        onValueChange = {
+                            val updated = draft.copy(crossfadeSec = it.toLong())
+                            draft = updated
+                            onApplyPresetLive(updated)
+                        },
+                        valueRange = 0f..8f,
+                        steps = 7
                     )
                 }
             }
